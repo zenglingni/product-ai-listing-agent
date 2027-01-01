@@ -1,5 +1,6 @@
 # 商品字段与 SKU 工具：定义数据结构、默认值和导出、矩阵逻辑。
 import copy
+import math
 
 # ── 颜色 → 英文 code（自动生成货号用）──
 COLOR_MAP = {
@@ -239,15 +240,40 @@ def build_sku_matrix(s1: dict) -> list[dict]:
     return matrix
 
 
+def _normalize_stock(value) -> int:
+    """
+    库存归一化为整数，永不抛异常。
+    - 空值（None / 空串 / 纯空白）→ DEFAULT_STOCK
+    - 可解析为数值 → 取整数部分（"9999.0"→9999，"12.7"→12），负数原样保留
+    - 无法解析或非有限值（"abc" / nan / inf）→ DEFAULT_STOCK
+
+    设计意图：导出层只做"能存下来"的兜底，单行脏数据不应导致整个商品保存失败；
+    数值合法性属于录入校验，由 UI 层负责。
+    """
+    if value is None:
+        return DEFAULT_STOCK
+    if isinstance(value, str):
+        if not value.strip():
+            return DEFAULT_STOCK
+        value = value.strip()
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return DEFAULT_STOCK
+    if not math.isfinite(number):
+        return DEFAULT_STOCK
+    return int(number)
+
+
 def export_sku_rows(sku_rows: list) -> list:
-    """导出时处理 SKU 行：去掉 images，stock 补默认值。"""
+    """导出时处理 SKU 行：去掉 images，stock 归一化为整数，缺失字段取默认值。"""
     result = []
     for row in sku_rows:
         result.append({
-            "color":     row["color"],
-            "sku_code":  row["sku_code"],
-            "price":     row["price"],
-            "stock":     int(row["stock"]) if row["stock"] else DEFAULT_STOCK,
+            "color":     row.get("color", ""),
+            "sku_code":  row.get("sku_code", ""),
+            "price":     row.get("price", ""),
+            "stock":     _normalize_stock(row.get("stock")),
             "composite": row.get("composite", ""),  # 保留合成图路径
         })
     return result
