@@ -53,6 +53,28 @@ def _compress_image(image_bytes: bytes, max_mb: float = 2.0) -> bytes:
     return image_bytes
 
 
+# ── 图片 MIME 映射（中转上传与内联 data URL 共用）──
+MIME_MAP = {".png": "image/png", ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
+
+
+def _mime_of(filename: str) -> str:
+    return MIME_MAP.get(Path(filename).suffix.lower(), "image/png")
+
+
+def _to_data_url(image_bytes: bytes, filename: str = "image.png") -> str:
+    """
+    把图片内联成 data URL（base64），不经过任何第三方中转服务。
+
+    用途：未配置 PT_IMAGE_RELAY_URL 时，识图仍需把图片交给模型。
+    实测（2027-01-01）：DeepSeek 的 chat/completions 接受 data URL，
+    红图返回"红色"，说明模型确实读到了图像内容。
+    """
+    import base64
+
+    return f"data:{_mime_of(filename)};base64," + base64.b64encode(image_bytes).decode()
+
+
 def _upload_to_relay(image_bytes: bytes, filename: str = "image.png") -> str:
     """
     上传图片 bytes 到中转服务器，返回可公开访问的 URL。
@@ -65,14 +87,10 @@ def _upload_to_relay(image_bytes: bytes, filename: str = "image.png") -> str:
         )
     image_bytes = _compress_image(image_bytes)  # 上传前压缩
     print(f"[llm] 上传图片到中转 {filename} ({len(image_bytes)//1024}KB)...")
-    ext = Path(filename).suffix.lower()
-    mime_map = {".png": "image/png", ".jpg": "image/jpeg",
-                ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
-    mime = mime_map.get(ext, "image/png")
 
     resp = requests.post(
         IMAGE_RELAY_URL,
-        files={"image": (filename, image_bytes, mime)},
+        files={"image": (filename, image_bytes, _mime_of(filename))},
         headers={"ngrok-skip-browser-warning": "true"},
         timeout=IMG_UPLOAD_TIMEOUT,
     )
@@ -179,17 +197,21 @@ def call_llm_vision(
     """
     识图调用。
     - images 里每项是 bytes（Streamlit 上传文件的 .read()）或已有的 URL 字符串。
-    - bytes 会先上传到中转服务器换取 URL，再发给 LLM。
+    - bytes 的处理：配置了 PT_IMAGE_RELAY_URL 时上传换公网 URL；
+      未配置时内联为 data URL（base64）直接交给模型，不依赖任何中转服务。
     - 返回字符串，失败直接 raise。
     """
     image_urls = []
     for i, img in enumerate(images):
         if isinstance(img, str):
-            # 已经是 URL，直接用
+            # 已经是 URL / data URL，直接用
             image_urls.append(img)
         elif isinstance(img, bytes):
             fname = (filenames[i] if filenames and i < len(filenames) else f"image_{i}.png")
-            url = _upload_to_relay(img, fname)
+            if IMAGE_RELAY_URL:
+                url = _upload_to_relay(img, fname)
+            else:
+                url = _to_data_url(_compress_image(img), fname)
             image_urls.append(url)
         else:
             raise TypeError(f"images[{i}] 类型不支持：{type(img)}，需要 bytes 或 str(URL)")

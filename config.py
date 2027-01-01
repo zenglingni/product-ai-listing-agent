@@ -19,7 +19,9 @@ import os
 FEATURES = {
     "AI 文案与识图": {
         "purpose": "生成标题/卖点/描述/关键词，分析实拍图",
-        "required": ["YUNWU_API_KEY", "PT_IMAGE_RELAY_URL"],
+        # 识图不再依赖公网中转：bytes 会内联为 data URL（见 llm._to_data_url）；
+        # PT_IMAGE_RELAY_URL 仅 Coze 工作流需要，故不列入本组。
+        "required": ["YUNWU_API_KEY"],
     },
     "图片生成": {
         "purpose": "生成主图与详情图（含参考图上传、生图兜底）",

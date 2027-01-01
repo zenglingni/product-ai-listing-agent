@@ -266,12 +266,27 @@ def test_vision_不支持的图片类型抛TypeError且不发请求(fake):
     assert fake.calls == []
 
 
-def test_vision_未配置中转地址时报可读错误且不发请求(fake, monkeypatch):
+def test_vision_未配置中转时内联data_url直传模型(fake, monkeypatch):
+    """中转未配置 ≠ 识图不可用：bytes 走 base64 data URL 内联，不发第三方上传。
+
+    实测依据（2027-01-01）：DeepSeek 接受 data URL，纯红图返回"红色"。
+    """
     monkeypatch.setattr(llm, "IMAGE_RELAY_URL", "")
-    with pytest.raises(RuntimeError) as exc:
-        llm.call_llm_vision("看图", [b"x"])
-    assert "PT_IMAGE_RELAY_URL" in str(exc.value)
-    assert fake.calls == []
+    fake.route(CHAT_URL, _chat_ok("描述"))
+
+    assert llm.call_llm_vision("看图", [b"\x89PNG\r\n"], filenames=["a.png"]) == "描述"
+
+    assert fake.calls_to(RELAY_URL) == []          # 关键：完全不碰中转
+    url = _vision_content(fake.calls_to(CHAT_URL)[0])[1]["image_url"]["url"]
+    assert url.startswith("data:image/png;base64,")
+
+
+def test_vision_内联data_url按后缀推断MIME(fake, monkeypatch):
+    monkeypatch.setattr(llm, "IMAGE_RELAY_URL", "")
+    fake.route(CHAT_URL, _chat_ok("描述"))
+    llm.call_llm_vision("看图", [b"a"], filenames=["x.jpg"])
+    url = _vision_content(fake.calls_to(CHAT_URL)[0])[1]["image_url"]["url"]
+    assert url.startswith("data:image/jpeg;base64,")
 
 
 def test_vision_中转上传失败时报错且不调用模型(fake):
