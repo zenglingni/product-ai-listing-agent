@@ -23,6 +23,7 @@ from video_gen    import create_video, query_task, download_video, POLL_TIMEOUT,
 from image_gen    import generate_shot_images, GPTIMAGE2_MODELS, BANANA_MODELS
 from prompt_pdd   import (build_zhutu_prompts_llm, build_xiangxitu_prompts,
                           ZHUTU_SYSTEM_PROMPT)
+from config       import missing_config, format_missing_report
 
 
 # ══════════════════════════════════════════════
@@ -38,6 +39,18 @@ def init_state():
         st.session_state.ai_generated = False
     if "ai_raw_error" not in st.session_state:
         st.session_state.ai_raw_error = ""
+
+
+def _render_config_status():
+    """启动即提示缺失的 AI 服务配置。非阻断：只提示，不阻止录入/查看/导出。"""
+    missing = missing_config()
+    if not missing:
+        return
+    names = "、".join(m["feature"] for m in missing)
+    st.warning(f"检测到 {len(missing)} 项 AI 服务未配置：{names}（数据录入、查看、导出不受影响）")
+    with st.expander("查看缺失的配置项"):
+        st.text(format_missing_report(missing))
+        st.caption("在项目根目录 .env 中补齐后刷新页面即可，可参考 .env.example。")
 
 
 # ══════════════════════════════════════════════
@@ -1584,6 +1597,7 @@ def main():
     init_state()
 
     st.title("🛍️ 多平台跨境电商 · 商品录入")
+    _render_config_status()
 
     # ── 存档加载区 ──
     with st.expander("📂 商品存档 / 上架数据", expanded=False):

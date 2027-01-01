@@ -17,6 +17,11 @@ DEFAULT_VIDEO_DIR = "./output/videos"
 
 
 def _upload_image(image_bytes: bytes, filename: str = "image.png") -> str:
+    if not IMAGE_RELAY_URL:
+        raise RuntimeError(
+            "未配置 PT_IMAGE_RELAY_URL：精品带货视频需要先把图片上传到公网中转。"
+            "请在项目根目录 .env 中补齐后重试（参考 .env.example）。"
+        )
     ext  = Path(filename).suffix.lower()
     mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}.get(ext, "image/png")
     resp = requests.post(

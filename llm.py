@@ -56,8 +56,13 @@ def _compress_image(image_bytes: bytes, max_mb: float = 2.0) -> bytes:
 def _upload_to_relay(image_bytes: bytes, filename: str = "image.png") -> str:
     """
     上传图片 bytes 到中转服务器，返回可公开访问的 URL。
-    失败直接 raise Exception。
+    未配置中转地址或上传失败时抛出可读异常。
     """
+    if not IMAGE_RELAY_URL:
+        raise RuntimeError(
+            "未配置 PT_IMAGE_RELAY_URL：识图与 Coze 工作流需要先把图片上传到公网中转。"
+            "请在项目根目录 .env 中补齐后重试（参考 .env.example）。"
+        )
     image_bytes = _compress_image(image_bytes)  # 上传前压缩
     print(f"[llm] 上传图片到中转 {filename} ({len(image_bytes)//1024}KB)...")
     ext = Path(filename).suffix.lower()
