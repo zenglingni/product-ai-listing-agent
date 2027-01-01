@@ -155,7 +155,7 @@ stage1 人工录入(含 SKU 行 + 实拍图 bytes / 合成图路径)
 | P1-8 | **识图调用无重试**（与文本调用策略不一致，且注释表明是有意为之但无降级） | [llm.py L193-L208](llm.py#L193-L208) | 网络抖动即整步失败 |
 | P1-9 | **失败原因丢失**：`_poll` 超时/失败统一返回 `None`，上层只剩"生成失败" | [image_gen.py L73-L89](image_gen.py#L73-L89) | 无法区分限流、内容审核、服务故障 |
 | P1-10 | **存档信息有损**：重载后实拍图/识图结果必然丢失，`composite` 指向 `/tmp` 临时文件（重启后失效） | [listing.py L20-L62](listing.py#L20-L62)、[app.py L322-L325](app.py#L322-L325) | 用户必须反复重传；跨会话不可续 |
-| P1-11 | **无测试、无 lint/类型检查、无 CI**：0 个测试文件，无 `pytest`/`ruff`/`mypy` 配置（测试已于 T1-1 起步：103 条，仍缺 lint/CI） | 仓库根目录 | 无回归防线，重构风险不可控 |
+| P1-11 | **无测试、无 lint/类型检查、无 CI**：0 个测试文件，无 `pytest`/`ruff`/`mypy` 配置（测试已于 T1-1/T1-2 起步：130 条，仍缺 lint/CI） | 仓库根目录 | 无回归防线，重构风险不可控 |
 | P1-12 | ~~**`export_product` 遇到已上传的 SKU 单图会崩溃**~~ **已修复（2027-01-01）**：`sku_image`(bytes) 置 `None` 并记录 `_sku_image_count`，`load_product` 对称清理该记录字段 | [ziduan.py export_product](ziduan.py#L293-L317)、写入点 [app.py L280](app.py#L280)、导出入口 [app.py L1660-L1664](app.py#L1660-L1664) | 已关闭：`tests/test_product_io.py::test_导出已上传SKU图不再崩溃` 锁定，103 passed |
 
 ### 3.3 P2（质量债）
@@ -245,7 +245,7 @@ PY
 - **目标**：让后续重构"有网可依"。
 - **原子任务**
   1. `[x]` `T1-1` 特征测试：新增 `test_sku_matrix.py`、`test_product_io.py`、`test_prompt_builders.py`、`test_platform_maps.py`，覆盖 `build_sku_matrix`/`export_product`/`load_product`/各 `build_*_prompt`/`parse_two_scripts`/`_extract_urls`/`_category_to_filename`/`_map_ship_time`。**103 passed**（37→103，已超 ≥40 目标）。过程中发现新缺陷 P1-12 并锁定。pytest 仍为未声明开发依赖（见 §9.2）。
-  2. `T1-2` 为 `llm.call_llm_json` / `call_llm_vision_json` 增加基于 `responses`/`monkeypatch` 的 fake 响应测试（不联网）。
+  2. `[x]` `T1-2` 为 `llm.call_llm_json` / `call_llm_vision`（含 `call_llm_vision_json`）增加 fake 响应测试，新增 `tests/test_llm_fake.py` **27 条**（103→130），**全程离线**：`requests.post` 与 `time.sleep` 均被打桩，未编排的 URL 直接断言失败。选择纯 `monkeypatch` 而非引入 `responses`（遵守 §0-3 不改依赖）。覆盖：JSON 清洗 5 种包裹形态、非法 JSON 的 `ValueError` + 原始输出回显、HTTP 请求体/头/超时断言、HTTPError 不重试、连接错误/超时按 `2/4/8/16` 指数退避、重试耗尽后抛原异常、vision 的 URL/bytes 两分支（中转上传 files+ngrok 头+MIME 推断+默认命名+无协议 URL 补 http）、非法图片类型 `TypeError` 零请求、中转未配置/上传失败/未返回 URL、识图超时常量。另锁定 **P1-7**（前置解释文本即解析失败）与 **P1-8**（识图不重试）现状，修复时改断言即可。
   3. `T1-3` 引入 `ruff`（规则集最小化），先 `# noqa` 白名单冻结历史问题，禁止新增；引入 `mypy` 仅对 `ziduan.py`/`listing.py` 开 `--ignore-missing-imports`。
   4. `T1-4` 新增 CI（GitHub Actions）：`compileall + pytest + ruff`；不引入部署。
 - **验收**：单测 ≥ 40 个、覆盖 `ziduan`/`listing` ≥ 70% 行覆盖；CI 在干净环境绿。
@@ -347,7 +347,7 @@ PY
 | M-04 | 重复实现 | 中转上传 / SSE 解析 / 视频工作流 份数 | 人工盘点 | **4 / 2 / 2** | 1 / 1 / 1 | INT |
 | M-05 | 代码卫生 | 未使用 import 数 / 纯 `pass` except 数 / `print` 数 | `ruff` + AST 脚本 | **8 / 9 / 59** | 0 / 0 / 0 | QA |
 | M-06 | 测试覆盖 | `pytest --cov`（`ziduan`/`listing`/`services`） | CI | **0** | ≥ 70% | QA |
-| M-07 | 测试数量 | `pytest --collect-only` 计数 | CI | **103**（阶段 0 为 37，T1-1 补至 103） | ≥ 40 | QA |
+| M-07 | 测试数量 | `pytest --collect-only` 计数 | CI | **130**（阶段 0 为 37，T1-1 补至 103，T1-2 补至 130） | ≥ 40 | QA |
 | M-08 | Streamlit 兼容 | 已移除/弃用 API 调用点 | `grep` + 冒烟 | **0**（阶段 0 已修 3 处） | 0 | UI |
 | M-09 | 生图并发 | 单次生成最大并发线程 | 代码审计 + 运行时打点 | **无上限**（12 张 = 12 线程） | 可配置，默认 3–5 | PERF |
 | M-10 | UI 阻塞 | 单次交互脚本阻塞时长 | Streamlit rerun 计时 | 视频阶段最长 **≈600s**（理论值，`120×5s`） | 长任务 0 阻塞，全部后台化 | PERF |
@@ -447,6 +447,7 @@ PY
 | 2027-01-01 | T1-1 完成：特征测试 37→**103** 条（新增 `test_sku_matrix`/`test_product_io`/`test_prompt_builders`/`test_platform_maps`），覆盖 SKU 矩阵、序列化恢复、提示词构建、平台映射与 URL 提取 | QA | 已完成 |
 | 2027-01-01 | T1-1 发现缺陷 **P1-12**：`export_product` 未清理 `sku_image`(bytes)，上传过 SKU 图后"导出完整 JSON"抛 `TypeError`；已在 `tests/test_product_io.py` 锁定现状，待修复 | QA | 待修复 |
 | 2027-01-01 | **P1-12 已修复**：`export_product` 将 `sku_image` 置 `None` 并写 `_sku_image_count`(0/1)（与既有 `_image_count` 对称），`load_product` 恢复时 `sku_image=None` 且 `pop("_sku_image_count")`；测试由 `pytest.raises(TypeError)` 改为断言正常导出 + 往返清理。`pytest -q` 103 passed；`py_compile ziduan/app/listing` 通过；真实导出→`json.loads`→`load_product` 往返验证通过，原 product 对象未被修改。存档链路（`listing.save_product`→`export_sku_rows`）本就无 `sku_image`，未改动 | QA/ARCH | 已修复 |
+| 2027-01-01 | T1-2 完成：新增 `tests/test_llm_fake.py` **27 条**（103→**130 passed**），`llm` 文本/识图调用全程离线可测（`requests.post` + `sleep` 打桩，零新依赖）。变异验证：把 `RETRY_DELAY` 改 1 → 退避序列用例失败；把 `HTTPError` 加入重试白名单 → "HTTP 错误不重试"用例失败（`assert 5 == 1`），证明断言非空转；两处变异均已回滚（`git diff llm.py` 为空）。副产品：锁定 P1-7 / P1-8 现状 | QA | 已完成 |
 
 ### 9.3 接口契约变更记录
 

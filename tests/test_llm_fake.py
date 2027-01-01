@@ -1,0 +1,324 @@
+"""llm 调用的离线 fake 测试（T1-2）。
+
+约束与设计：
+- 全程不联网：`requests.post` 被 monkeypatch 替换为假实现，未编排的 URL 直接断言失败，
+  因此任一用例通过即证明"零真实请求"。
+- 不引入 `responses` 等新依赖（AGENTS §0-3 不改依赖），只做手工 fake。
+- `llm` 的 API_KEY / BASE_URL / IMAGE_RELAY_URL / MODEL_ID 是 import 期读 env（P1-3），
+  所以测试改的是模块属性，而不是 os.environ。
+- 重试逻辑含 `time.sleep(2/4/8/16)`，一律打桩记录，避免用例真等 30s。
+"""
+import json
+
+import pytest
+import requests
+
+import llm
+
+CHAT_URL = "https://fake.yunwu.test/v1/chat/completions"
+RELAY_URL = "https://fake.relay.test/upload"
+
+
+# ══════════════════════════════════════════════
+# 测试替身
+# ══════════════════════════════════════════════
+
+class _FakeResp:
+    """最小 requests.Response 替身：只实现 llm 用到的 4 个成员。"""
+
+    def __init__(self, payload=None, status_code: int = 200, text: str = ""):
+        self._payload = payload
+        self.status_code = status_code
+        self.text = text or json.dumps(payload, ensure_ascii=False)
+
+    def json(self):
+        if self._payload is None:
+            raise ValueError("响应无 JSON 体")
+        return self._payload
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.exceptions.HTTPError(f"HTTP {self.status_code}", response=self)
+
+
+def _chat_ok(content: str = "ok") -> _FakeResp:
+    """正常的 chat/completions 响应。"""
+    return _FakeResp({"choices": [{"message": {"content": content}}]})
+
+
+def _relay_ok(url: str = "https://cdn.test/a.png") -> _FakeResp:
+    """正常的中转上传响应。"""
+    return _FakeResp({"url": url})
+
+
+class _FakePost:
+    """按 URL 编排响应的 requests.post 替身，并记录每次调用的参数。"""
+
+    def __init__(self):
+        self.calls: list[dict] = []      # [{"url": ..., "kwargs": {...}}]
+        self.sleeps: list[float] = []    # llm.time.sleep 被调用的延迟序列
+        self._queues: dict[str, list] = {}
+
+    def route(self, url: str, *responses):
+        """为某个 URL 预设响应序列；序列可含 _FakeResp 或异常实例，最后一项会被重复使用。"""
+        self._queues[url] = list(responses)
+        return self
+
+    def __call__(self, url, **kwargs):
+        self.calls.append({"url": url, "kwargs": kwargs})
+        queue = self._queues.get(url)
+        if not queue:
+            raise AssertionError(f"未编排的请求（说明真的发网络了）：{url}")
+        item = queue.pop(0) if len(queue) > 1 else queue[0]
+        if isinstance(item, BaseException):
+            raise item
+        return item
+
+    def calls_to(self, url: str) -> list[dict]:
+        return [c for c in self.calls if c["url"] == url]
+
+
+@pytest.fixture
+def fake(monkeypatch) -> _FakePost:
+    """替换 llm.requests.post 与 llm.time.sleep，并固定模块级配置常量。"""
+    monkeypatch.setattr(llm, "API_KEY", "fake-key")
+    monkeypatch.setattr(llm, "BASE_URL", CHAT_URL)
+    monkeypatch.setattr(llm, "IMAGE_RELAY_URL", RELAY_URL)
+    monkeypatch.setattr(llm, "MODEL_ID", "fake-model")
+
+    post = _FakePost()
+    monkeypatch.setattr(llm.requests, "post", post)
+    monkeypatch.setattr(llm.time, "sleep", post.sleeps.append)
+    return post
+
+
+def _vision_content(call: dict) -> list:
+    """取出 vision 请求 payload 里的 user content。"""
+    return call["kwargs"]["json"]["messages"][1]["content"]
+
+
+# ══════════════════════════════════════════════
+# call_llm_json：JSON 清洗层（打桩 call_llm，不涉及 HTTP）
+# ══════════════════════════════════════════════
+
+@pytest.mark.parametrize("raw, expected", [
+    ('{"a": 1}', {"a": 1}),
+    ('{"a": "中文"}', {"a": "中文"}),
+    ('```json\n{"a": 1}\n```', {"a": 1}),      # 带语言标记的围栏
+    ('```\n{"a": 1}\n```', {"a": 1}),          # 无语言标记的围栏
+    ('\n  {"a": 1}  \n', {"a": 1}),            # 前后空白
+])
+def test_call_llm_json_能从各种包裹形式解析(monkeypatch, raw, expected):
+    monkeypatch.setattr(llm, "call_llm", lambda *a, **k: raw)
+    assert llm.call_llm_json("prompt") == expected
+
+
+def test_call_llm_json_透传用户与系统提示词(monkeypatch):
+    seen = {}
+
+    def fake_call(user_prompt, system_prompt="你是一个专业助手"):
+        seen["user"], seen["system"] = user_prompt, system_prompt
+        return '{"ok": true}'
+
+    monkeypatch.setattr(llm, "call_llm", fake_call)
+    llm.call_llm_json("用户提示", system_prompt="系统提示")
+    assert seen == {"user": "用户提示", "system": "系统提示"}
+
+
+def test_call_llm_json_非法JSON抛ValueError并附原始输出(monkeypatch):
+    raw = "这不是 JSON"
+    monkeypatch.setattr(llm, "call_llm", lambda *a, **k: raw)
+    with pytest.raises(ValueError) as exc:
+        llm.call_llm_json("prompt")
+    assert "JSON解析失败" in str(exc.value)
+    assert raw in str(exc.value)   # 原始输出必须回显，便于用户与日志定位
+
+
+def test_已知缺陷P1_7_带前置解释的JSON解析失败(monkeypatch):
+    """锁定 P1-7 现状：只剥离 ``` 围栏，模型多说一句解释就解析失败。
+
+    修复 P1-7（提取首个 JSON 片段 + 修复重试）后，本用例应改为断言解析成功。
+    """
+    raw = '好的，以下是商品文案：\n{"title_core": "测试包"}'
+    monkeypatch.setattr(llm, "call_llm", lambda *a, **k: raw)
+    with pytest.raises(ValueError):
+        llm.call_llm_json("prompt")
+
+
+# ══════════════════════════════════════════════
+# call_llm：HTTP 层与重试策略
+# ══════════════════════════════════════════════
+
+def test_call_llm_请求结构与响应解析(fake):
+    fake.route(CHAT_URL, _chat_ok("你好"))
+    assert llm.call_llm("用户问题", "系统提示") == "你好"
+
+    kw = fake.calls_to(CHAT_URL)[0]["kwargs"]
+    assert kw["headers"]["Authorization"] == "Bearer fake-key"
+    assert kw["json"]["model"] == "fake-model"
+    assert kw["json"]["stream"] is False
+    assert kw["json"]["messages"] == [
+        {"role": "system", "content": "系统提示"},
+        {"role": "user", "content": "用户问题"},
+    ]
+    assert kw["timeout"] == llm.TIMEOUT
+
+
+def test_call_llm_HTTP错误不重试(fake):
+    """HTTPError 不在重试白名单（SSL/连接/超时）内，应立即失败。"""
+    fake.route(CHAT_URL, _FakeResp({"error": "boom"}, status_code=500))
+    with pytest.raises(requests.exceptions.HTTPError):
+        llm.call_llm("q")
+    assert len(fake.calls_to(CHAT_URL)) == 1
+    assert fake.sleeps == []
+
+
+def test_call_llm_连接错误按指数退避重试后成功(fake):
+    fake.route(
+        CHAT_URL,
+        requests.exceptions.ConnectionError("第一次失败"),
+        requests.exceptions.ConnectionError("第二次失败"),
+        _chat_ok("重试成功"),
+    )
+    assert llm.call_llm("q") == "重试成功"
+    assert len(fake.calls_to(CHAT_URL)) == 3
+    assert fake.sleeps == [llm.RETRY_DELAY, llm.RETRY_DELAY * 2]   # [2, 4]
+
+
+def test_call_llm_超时同样重试(fake):
+    fake.route(CHAT_URL, requests.exceptions.Timeout("慢"), _chat_ok("ok"))
+    assert llm.call_llm("q") == "ok"
+    assert fake.sleeps == [llm.RETRY_DELAY]
+
+
+def test_call_llm_重试耗尽后抛出原异常(fake):
+    fake.route(CHAT_URL, requests.exceptions.ConnectionError("一直失败"))
+    with pytest.raises(requests.exceptions.ConnectionError):
+        llm.call_llm("q")
+    assert len(fake.calls_to(CHAT_URL)) == llm.MAX_RETRIES + 1   # 首次 + 4 次重试
+    assert fake.sleeps == [2, 4, 8, 16]
+
+
+# ══════════════════════════════════════════════
+# call_llm_vision：图片分支与中转链路
+# ══════════════════════════════════════════════
+
+def test_vision_纯URL图片不触发中转上传(fake):
+    fake.route(CHAT_URL, _chat_ok("描述"))
+    assert llm.call_llm_vision("看图", ["https://cdn.test/a.png"]) == "描述"
+
+    assert fake.calls_to(RELAY_URL) == []      # 已是 URL，不应再上传
+    content = _vision_content(fake.calls_to(CHAT_URL)[0])
+    assert content == [
+        {"type": "text", "text": "看图"},
+        {"type": "image_url", "image_url": {"url": "https://cdn.test/a.png"}},
+    ]
+
+
+def test_vision_使用识图超时常量(fake):
+    fake.route(CHAT_URL, _chat_ok("描述"))
+    llm.call_llm_vision("看图", ["https://cdn.test/a.png"])
+    assert fake.calls_to(CHAT_URL)[0]["kwargs"]["timeout"] == llm.VISION_TIMEOUT
+
+
+def test_vision_bytes先上传中转再使用返回URL(fake):
+    fake.route(RELAY_URL, _relay_ok("https://cdn.test/up.png"))
+    fake.route(CHAT_URL, _chat_ok("描述"))
+
+    assert llm.call_llm_vision("看图", [b"\x89PNG\r\n"], filenames=["a.png"]) == "描述"
+
+    up = fake.calls_to(RELAY_URL)[0]["kwargs"]
+    filename, content, mime = up["files"]["image"]
+    assert (filename, content, mime) == ("a.png", b"\x89PNG\r\n", "image/png")
+    assert up["headers"]["ngrok-skip-browser-warning"] == "true"
+    assert up["timeout"] == llm.IMG_UPLOAD_TIMEOUT
+
+    content = _vision_content(fake.calls_to(CHAT_URL)[0])
+    assert content[1]["image_url"]["url"] == "https://cdn.test/up.png"
+
+
+def test_vision_中转返回无协议URL时补http前缀(fake):
+    fake.route(RELAY_URL, _relay_ok("cdn.test/up.png"))
+    fake.route(CHAT_URL, _chat_ok("描述"))
+    llm.call_llm_vision("看图", [b"x"])
+    assert _vision_content(fake.calls_to(CHAT_URL)[0])[1]["image_url"]["url"] == "http://cdn.test/up.png"
+
+
+def test_vision_按文件后缀推断MIME(fake):
+    fake.route(RELAY_URL, _relay_ok())
+    fake.route(CHAT_URL, _chat_ok("描述"))
+    llm.call_llm_vision("看图", [b"a"], filenames=["x.jpg"])
+    assert fake.calls_to(RELAY_URL)[0]["kwargs"]["files"]["image"][2] == "image/jpeg"
+
+
+def test_vision_未提供文件名时按序号命名(fake):
+    fake.route(RELAY_URL, _relay_ok())
+    fake.route(CHAT_URL, _chat_ok("描述"))
+    llm.call_llm_vision("看图", [b"a", b"b"])
+    names = [c["kwargs"]["files"]["image"][0] for c in fake.calls_to(RELAY_URL)]
+    assert names == ["image_0.png", "image_1.png"]
+
+
+def test_vision_不支持的图片类型抛TypeError且不发请求(fake):
+    with pytest.raises(TypeError) as exc:
+        llm.call_llm_vision("看图", ["https://cdn.test/a.png", 123])
+    assert "images[1]" in str(exc.value)
+    assert fake.calls == []
+
+
+def test_vision_未配置中转地址时报可读错误且不发请求(fake, monkeypatch):
+    monkeypatch.setattr(llm, "IMAGE_RELAY_URL", "")
+    with pytest.raises(RuntimeError) as exc:
+        llm.call_llm_vision("看图", [b"x"])
+    assert "PT_IMAGE_RELAY_URL" in str(exc.value)
+    assert fake.calls == []
+
+
+def test_vision_中转上传失败时报错且不调用模型(fake):
+    fake.route(RELAY_URL, _FakeResp({"err": "too large"}, status_code=413, text="too large"))
+    with pytest.raises(Exception) as exc:
+        llm.call_llm_vision("看图", [b"x"])
+    assert "413" in str(exc.value)
+    assert fake.calls_to(CHAT_URL) == []
+
+
+def test_vision_中转未返回URL时报错(fake):
+    fake.route(RELAY_URL, _FakeResp({"data": {}}))
+    with pytest.raises(Exception) as exc:
+        llm.call_llm_vision("看图", [b"x"])
+    assert "未返回 URL" in str(exc.value)
+    assert fake.calls_to(CHAT_URL) == []
+
+
+def test_已知缺陷P1_8_识图网络错误不重试(fake):
+    """锁定 P1-8 现状：call_llm_vision 未复用 _call 的重试，网络抖动一次即整步失败。
+
+    修复 P1-8（加入退避重试）后，本用例应改为断言重试成功。
+    """
+    fake.route(CHAT_URL, requests.exceptions.ConnectionError("抖动"))
+    with pytest.raises(requests.exceptions.ConnectionError):
+        llm.call_llm_vision("看图", ["https://cdn.test/a.png"])
+    assert len(fake.calls_to(CHAT_URL)) == 1
+    assert fake.sleeps == []
+
+
+# ══════════════════════════════════════════════
+# call_llm_vision_json：识图 + JSON 清洗
+# ══════════════════════════════════════════════
+
+@pytest.mark.parametrize("raw", [
+    '{"material_guess": "PU"}',
+    '```json\n{"material_guess": "PU"}\n```',
+])
+def test_vision_json_解析正常与围栏JSON(monkeypatch, raw):
+    monkeypatch.setattr(llm, "call_llm_vision", lambda *a, **k: raw)
+    assert llm.call_llm_vision_json("看图", ["https://cdn.test/a.png"]) == {"material_guess": "PU"}
+
+
+def test_vision_json_非法JSON抛ValueError并附原始输出(monkeypatch):
+    raw = "看起来是一只黑色的包"
+    monkeypatch.setattr(llm, "call_llm_vision", lambda *a, **k: raw)
+    with pytest.raises(ValueError) as exc:
+        llm.call_llm_vision_json("看图", [])
+    assert "JSON解析失败" in str(exc.value)
+    assert raw in str(exc.value)
