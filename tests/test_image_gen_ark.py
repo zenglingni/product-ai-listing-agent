@@ -91,10 +91,52 @@ def test_网络异常返回None(ark, monkeypatch):
     assert image_gen._call_ark("画图") is None
 
 
+def test_参考图本地内联data_url(ark, tmp_path):
+    """参考图优先走 base64 内联，不依赖图片公网中转（2027-01-01 实测 Ark 接受）。"""
+    ref = tmp_path / "ref.png"
+    ref.write_bytes(b"\x89PNG\r\n fake")
+    ref2 = tmp_path / "ref2.jpg"
+    ref2.write_bytes(b"\xff\xd8 fake")
+
+    image_gen._call_ark("画图", ref_urls=["https://cdn.fake/ignored.png"],
+                        ref_paths=[str(ref), str(ref2)])
+
+    imgs = ark[0]["kwargs"]["json"]["image"]
+    assert isinstance(imgs, list) and len(imgs) == 2
+    assert imgs[0].startswith("data:image/png;base64,")
+    assert imgs[1].startswith("data:image/jpeg;base64,")   # 按后缀推断 MIME
+
+
+def test_本地参考图不可读时回退公网URL(ark, tmp_path):
+    image_gen._call_ark("画图", ref_urls=["https://cdn.fake/r1.png"],
+                        ref_paths=[str(tmp_path / "不存在.png")])
+    assert ark[0]["kwargs"]["json"]["image"] == "https://cdn.fake/r1.png"
+
+
+def test_无上传服务器时参考图走内联而非退回普通生图(monkeypatch, tmp_path):
+    """未配 PT_IMAGE_RELAY_BASE_URL 时，带参考图的生图不应被降级成普通生图。"""
+    ref = tmp_path / "ref.png"
+    ref.write_bytes(b"\x89PNG\r\n fake")
+    seen = {}
+
+    def fake_ark(prompt, ref_urls=None, ref_paths=None):
+        seen["paths"] = ref_paths
+        return "https://cdn.fake/a.png"
+
+    monkeypatch.setattr(image_gen, "ARK_API_KEY", "ark-fake")
+    monkeypatch.setattr(image_gen, "_call_ark", fake_ark)
+    monkeypatch.setattr(image_gen, "_download", lambda url, i: "/tmp/fake.png")
+
+    out = image_gen.generate_shot_images(["画图"], ref_chars=[str(ref)],
+                                         ref_scene=None, upload_server="")
+    assert out == ["/tmp/fake.png"]
+    assert seen["paths"] == [str(ref)]
+
+
 def test_worker优先走Ark(monkeypatch):
     """降级链顺序：Ark 成功时不再调云雾/grsai。"""
     monkeypatch.setattr(image_gen, "ARK_API_KEY", "ark-fake")
-    monkeypatch.setattr(image_gen, "_call_ark", lambda p, refs=None: "https://cdn.fake/a.png")
+    monkeypatch.setattr(image_gen, "_call_ark", lambda p, refs=None, paths=None: "https://cdn.fake/a.png")
     monkeypatch.setattr(image_gen, "_call_yunwu",
                         lambda *a, **k: pytest.fail("Ark 成功后不应再调云雾"))
     monkeypatch.setattr(image_gen, "_download", lambda url, i: "/tmp/fake.png")
@@ -109,7 +151,7 @@ def test_对话base_url非云雾时跳过云雾降级(monkeypatch):
     monkeypatch.setattr(image_gen, "ARK_API_KEY", "ark-fake")
     monkeypatch.setattr(image_gen, "YUNWU_IMAGE_ENABLED", False)
     monkeypatch.setattr(image_gen, "API_KEY", "")          # grsai 也未配置
-    monkeypatch.setattr(image_gen, "_call_ark", lambda p, refs=None: None)
+    monkeypatch.setattr(image_gen, "_call_ark", lambda p, refs=None, paths=None: None)
     monkeypatch.setattr(image_gen, "_call_yunwu",
                         lambda *a, **k: pytest.fail("非云雾 provider 时不应调用云雾"))
     monkeypatch.setattr(image_gen, "_submit_gptimage2",

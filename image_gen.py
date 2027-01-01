@@ -152,13 +152,35 @@ def _call_yunwu(prompt: str, model: str,
 
 # ── 火山方舟（Ark）调用：OpenAI 兼容 images/generations ────────
 
-def _call_ark(prompt: str, ref_urls: list[str] | None = None) -> str | None:
+_MIME_MAP = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+             ".webp": "image/webp"}
+
+
+def _image_to_data_url(path: str) -> str | None:
+    """
+    把本地图片内联成 data URL，供 Ark 直接使用，无需图片公网中转。
+
+    实测（2027-01-01）：Ark 接受 `image` 字段为 data URL，返回 200 并正常出图。
+    （llm.py 里有 bytes 版本的同类实现，T2-1 抽 services 层时应合并去重。）
+    """
+    import base64
+
+    try:
+        data = Path(path).read_bytes()
+    except OSError as e:
+        print(f"[image_gen] 读取参考图失败 {path}: {e}")
+        return None
+    mime = _MIME_MAP.get(Path(path).suffix.lower(), "image/png")
+    return f"data:{mime};base64," + base64.b64encode(data).decode()
+
+
+def _call_ark(prompt: str, ref_urls: list[str] | None = None,
+              ref_paths: list[str] | None = None) -> str | None:
     """
     调用火山方舟生图，返回图片 URL（失败返回 None，交由上层继续降级）。
 
+    参考图优先用本地路径内联（不依赖公网中转）；没有本地路径时才退回公网 URL。
     请求体按官方示例：model / prompt / size / response_format=url。
-    参考图通过 `image` 字段传公网 URL（Ark 不接受本地文件）；
-    该字段的取值形态尚未实测验证，失败时会被上层降级逻辑兜住。
     """
     if not ARK_API_KEY:
         return None
@@ -170,8 +192,11 @@ def _call_ark(prompt: str, ref_urls: list[str] | None = None) -> str | None:
         "watermark":       False,
         "stream":          False,
     }
-    if ref_urls:
-        payload["image"] = ref_urls[0] if len(ref_urls) == 1 else ref_urls
+    images = [d for d in (_image_to_data_url(p) for p in (ref_paths or [])) if d]
+    if not images:
+        images = list(ref_urls or [])
+    if images:
+        payload["image"] = images[0] if len(images) == 1 else images
     try:
         resp = requests.post(
             f"{ARK_IMAGE_BASE_URL.rstrip('/')}/images/generations",
@@ -244,7 +269,8 @@ def _submit_banana(prompt: str, model: str, size: str,
 
 def _worker(index: int, prompt: str, model: str, size: str,
             q: queue.Queue, ref_urls: list[str] | None = None,
-            backend: str = "gptimage2"):
+            backend: str = "gptimage2",
+            ref_paths: list[str] | None = None):
     try:
         url = None
 
@@ -264,7 +290,7 @@ def _worker(index: int, prompt: str, model: str, size: str,
             # 降级链：Ark（火山方舟）→ 云雾 gpt-image-2-all → 云雾 gpt-image-2 → grsai
             if ARK_API_KEY:
                 print(f"[image_gen] 尝试 Ark {ARK_IMAGE_MODEL} index={index}")
-                url = _call_ark(prompt, ref_urls)
+                url = _call_ark(prompt, ref_urls, ref_paths)
 
             if not url and YUNWU_IMAGE_ENABLED:
                 print(f"[image_gen] 尝试云雾 gpt-image-2-all index={index}")
@@ -335,19 +361,22 @@ def generate_shot_images(
         print("[image_gen] 无参考图，使用普通生图")
         return generate_images(prompts, backend, model, size)
 
-    if not upload_server:
-        print("[image_gen] 未配置上传服务器，使用普通生图")
+    if upload_server:
+        print(f"[image_gen] 上传 {len(ref_paths)} 张参考图...")
+        ref_urls = _upload_refs(ref_paths, upload_server)
+        if ref_urls:
+            print(f"[image_gen] 上传成功 {len(ref_urls)} 张")
+        else:
+            print("[image_gen] 参考图上传全部失败，Ark 改为内联，其余 provider 无参考图")
+    else:
+        # Ark 支持 base64 内联参考图，因此没有图片公网中转也能带参考图生图
+        ref_urls = []
+        print("[image_gen] 未配置上传服务器：参考图将以 base64 内联（Ark 支持）")
+
+    if not ref_urls and not ARK_API_KEY:
+        print("[image_gen] 既无参考图 URL 通道也无 Ark，退回普通生图")
         return generate_images(prompts, backend, model, size)
 
-    print(f"[image_gen] 上传 {len(ref_paths)} 张参考图...")
-    ref_urls = _upload_refs(ref_paths, upload_server)
-
-    if not ref_urls:
-        print("[image_gen] 参考图上传全部失败，退回普通生图")
-        return generate_images(prompts, backend, model, size)
-
-    print(f"[image_gen] 上传成功 {len(ref_urls)} 张，开始生图（含参考图）")
-    print(f"[image_gen] 参考图URL: {ref_urls}")
     total   = len(prompts)
     results = [None] * total
     q       = queue.Queue()
@@ -355,7 +384,7 @@ def generate_shot_images(
     threads = [
         threading.Thread(
             target=_worker,
-            args=(i, p, model, size, q, ref_urls, backend),
+            args=(i, p, model, size, q, ref_urls, backend, ref_paths),
             daemon=True
         )
         for i, p in enumerate(prompts)
