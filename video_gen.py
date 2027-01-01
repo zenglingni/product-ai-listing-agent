@@ -9,6 +9,14 @@ from datetime import datetime
 API_KEY = os.getenv("YUNWU_API_KEY", "")
 API_BASE = os.getenv("YUNWU_BASE_URL", "https://yunwu.ai")
 MODEL = os.getenv("YUNWU_VIDEO_MODEL", "grok-video-3-10s")
+
+# ── 智谱 BigModel（CogVideoX）：配置了 key 时优先使用 ──
+# 实测（2027-01-01）：cogvideox-flash 文生视频与图生视频均可用，
+# 且 image_url 接受 data:image/...;base64 内联图，无需图片公网中转。
+ZHIPU_API_KEY    = os.getenv("ZHIPU_API_KEY", "")
+ZHIPU_BASE_URL   = os.getenv("ZHIPU_BASE_URL", "https://open.bigmodel.cn/api/paas/v4")
+ZHIPU_VIDEO_MODEL = os.getenv("ZHIPU_VIDEO_MODEL", "cogvideox-flash")
+
 ASPECT_RATIO = "9:16"
 SIZE         = "720P"
 POLL_INTERVAL = 5
@@ -24,6 +32,7 @@ HEADERS = {
 FINAL_STATUSES = {
     "completed", "failed", "error",
     "video_generation_failed", "video_upsampling_failed",
+    "SUCCESS", "FAIL",          # 智谱
 }
 
 
@@ -34,7 +43,25 @@ def _to_base64(image_bytes: bytes, filename: str) -> str:
 
 
 def create_video(prompt: str, image_bytes: bytes, filename: str = "image.png") -> str:
-    """提交视频生成任务，返回 task_id。"""
+    """提交视频生成任务，返回 task_id。配置了智谱 key 时走智谱，否则走云雾。"""
+    if ZHIPU_API_KEY:
+        payload = {
+            "model":     ZHIPU_VIDEO_MODEL,
+            "prompt":    prompt,
+            "image_url": _to_base64(image_bytes, filename),
+        }
+        resp = requests.post(f"{ZHIPU_BASE_URL}/videos/generations",
+                             headers={"Authorization": f"Bearer {ZHIPU_API_KEY}",
+                                      "Content-Type": "application/json"},
+                             json=payload, timeout=(10, 120))
+        resp.raise_for_status()
+        data = resp.json()
+        task_id = data.get("id")
+        if not task_id:
+            raise Exception(f"提交失败：{data}")
+        print(f"[video_gen] 智谱任务已提交 id={task_id} status={data.get('task_status')}")
+        return task_id
+
     payload = {
         "model":        MODEL,
         "prompt":       prompt,
@@ -53,6 +80,12 @@ def create_video(prompt: str, image_bytes: bytes, filename: str = "image.png") -
 
 def query_task(task_id: str) -> dict:
     """查询任务状态，返回原始 dict。"""
+    if ZHIPU_API_KEY:
+        resp = requests.get(f"{ZHIPU_BASE_URL}/async-result/{task_id}",
+                            headers={"Authorization": f"Bearer {ZHIPU_API_KEY}"}, timeout=30)
+        resp.raise_for_status()
+        return resp.json()
+
     resp = requests.get(f"{API_BASE}/v1/video/query",
                         params={"id": task_id}, headers=HEADERS, timeout=30)
     resp.raise_for_status()
@@ -69,22 +102,34 @@ def poll_until_done(task_id: str, callback=None) -> str:
         "pending": 10, "image_downloading": 20, "video_generating": 50,
         "video_generation_completed": 70, "video_upsampling": 85,
         "video_upsampling_completed": 95, "completed": 100,
+        # 智谱
+        "PROCESSING": 50, "SUCCESS": 100,
     }
     for _ in range(POLL_TIMEOUT):
         time.sleep(POLL_INTERVAL)
         data   = query_task(task_id)
-        status = data.get("status", "unknown")
+        status = data.get("status") or data.get("task_status", "unknown")
         prog   = progress_map.get(status, 5)
         if callback:
             callback(status, prog)
-        if status == "completed":
-            url = data.get("video_url")
+        if status in ("completed", "SUCCESS"):
+            url = _extract_video_url(data)
             if not url:
-                raise Exception("完成但无 video_url")
+                raise Exception(f"完成但无视频地址：{str(data)[:300]}")
             return url
         if status in FINAL_STATUSES:
-            raise Exception(f"生成失败，状态: {status}")
+            raise Exception(f"生成失败，状态: {status} — {str(data.get('error') or '')[:200]}")
     raise Exception("轮询超时（10分钟）")
+
+
+def _extract_video_url(data: dict) -> str | None:
+    """兼容云雾（video_url）与智谱（video_result[].url）两种响应结构。"""
+    if data.get("video_url"):
+        return data["video_url"]
+    results = data.get("video_result") or []
+    if results and isinstance(results[0], dict):
+        return results[0].get("url")
+    return None
 
 
 def download_video(url: str, save_dir: str = SAVE_DIR) -> str:

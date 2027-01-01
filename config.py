@@ -31,7 +31,8 @@ FEATURES = {
     },
     "带货视频（普通）": {
         "purpose": "生成两段 10 秒带货视频",
-        "required": ["YUNWU_API_KEY"],
+        # 智谱 CogVideoX（image_url 支持 base64 内联图）；云雾视频为备选，不配也可用
+        "required": ["ZHIPU_API_KEY"],
     },
     "带货视频（精品/Coze）": {
         "purpose": "生成 15 秒精品带货视频",
