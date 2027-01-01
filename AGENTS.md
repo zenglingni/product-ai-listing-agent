@@ -155,7 +155,8 @@ stage1 人工录入(含 SKU 行 + 实拍图 bytes / 合成图路径)
 | P1-8 | **识图调用无重试**（与文本调用策略不一致，且注释表明是有意为之但无降级） | [llm.py L193-L208](llm.py#L193-L208) | 网络抖动即整步失败 |
 | P1-9 | **失败原因丢失**：`_poll` 超时/失败统一返回 `None`，上层只剩"生成失败" | [image_gen.py L73-L89](image_gen.py#L73-L89) | 无法区分限流、内容审核、服务故障 |
 | P1-10 | **存档信息有损**：重载后实拍图/识图结果必然丢失，`composite` 指向 `/tmp` 临时文件（重启后失效） | [listing.py L20-L62](listing.py#L20-L62)、[app.py L322-L325](app.py#L322-L325) | 用户必须反复重传；跨会话不可续 |
-| P1-11 | **无测试、无 lint/类型检查、无 CI**：0 个测试文件，无 `pytest`/`ruff`/`mypy` 配置 | 仓库根目录 | 无回归防线，重构风险不可控 |
+| P1-11 | **无测试、无 lint/类型检查、无 CI**：0 个测试文件，无 `pytest`/`ruff`/`mypy` 配置（测试已于 T1-1 起步：103 条，仍缺 lint/CI） | 仓库根目录 | 无回归防线，重构风险不可控 |
+| P1-12 | **`export_product` 遇到已上传的 SKU 单图会崩溃**：只清空 `images`，未处理 `sku_image`（bytes），`json.dumps` 抛 `TypeError`。T1-1 特征测试发现 | [ziduan.py export_product](ziduan.py#L267)、写入点 [app.py L267](app.py#L267)、导出入口 [app.py L1646-L1650](app.py#L1646-L1650) | 用户上传过 SKU 图后点"导出完整 JSON"直接报错；已在 `tests/test_product_io.py` 锁定现状，修复时改断言即可 |
 
 ### 3.3 P2（质量债）
 
@@ -243,7 +244,7 @@ PY
 
 - **目标**：让后续重构"有网可依"。
 - **原子任务**
-  1. `T1-1` 引入 `pytest`；对**纯函数**先补特征测试（锁定当前行为，不改实现）：`build_sku_matrix`、`export_sku_rows`、`load_product`、`parse_two_scripts`、`_extract_urls`、`_category_to_filename`、`map_ship_time`、各 `build_*_prompt`（快照断言）。
+  1. `[x]` `T1-1` 特征测试：新增 `test_sku_matrix.py`、`test_product_io.py`、`test_prompt_builders.py`、`test_platform_maps.py`，覆盖 `build_sku_matrix`/`export_product`/`load_product`/各 `build_*_prompt`/`parse_two_scripts`/`_extract_urls`/`_category_to_filename`/`_map_ship_time`。**103 passed**（37→103，已超 ≥40 目标）。过程中发现新缺陷 P1-12 并锁定。pytest 仍为未声明开发依赖（见 §9.2）。
   2. `T1-2` 为 `llm.call_llm_json` / `call_llm_vision_json` 增加基于 `responses`/`monkeypatch` 的 fake 响应测试（不联网）。
   3. `T1-3` 引入 `ruff`（规则集最小化），先 `# noqa` 白名单冻结历史问题，禁止新增；引入 `mypy` 仅对 `ziduan.py`/`listing.py` 开 `--ignore-missing-imports`。
   4. `T1-4` 新增 CI（GitHub Actions）：`compileall + pytest + ruff`；不引入部署。
@@ -346,7 +347,7 @@ PY
 | M-04 | 重复实现 | 中转上传 / SSE 解析 / 视频工作流 份数 | 人工盘点 | **4 / 2 / 2** | 1 / 1 / 1 | INT |
 | M-05 | 代码卫生 | 未使用 import 数 / 纯 `pass` except 数 / `print` 数 | `ruff` + AST 脚本 | **8 / 9 / 59** | 0 / 0 / 0 | QA |
 | M-06 | 测试覆盖 | `pytest --cov`（`ziduan`/`listing`/`services`） | CI | **0** | ≥ 70% | QA |
-| M-07 | 测试数量 | `pytest --collect-only` 计数 | CI | **37**（阶段 0 新增 37 条，原 0） | ≥ 40 | QA |
+| M-07 | 测试数量 | `pytest --collect-only` 计数 | CI | **103**（阶段 0 为 37，T1-1 补至 103） | ≥ 40 | QA |
 | M-08 | Streamlit 兼容 | 已移除/弃用 API 调用点 | `grep` + 冒烟 | **0**（阶段 0 已修 3 处） | 0 | UI |
 | M-09 | 生图并发 | 单次生成最大并发线程 | 代码审计 + 运行时打点 | **无上限**（12 张 = 12 线程） | 可配置，默认 3–5 | PERF |
 | M-10 | UI 阻塞 | 单次交互脚本阻塞时长 | Streamlit rerun 计时 | 视频阶段最长 **≈600s**（理论值，`120×5s`） | 长任务 0 阻塞，全部后台化 | PERF |
@@ -443,6 +444,8 @@ PY
 | 2027-01-01 | M-16 验证中发现并修复：旧 `requirements.lock` 不可安装（`starlette==0.41.3` 与 streamlit 1.62 的 `>=0.46.0` 冲突）——由本机 conda 环境反推 lock 所致。已改为干净 venv 真实解析后 `pip freeze` 生成，`pip check` 无冲突 + `--dry-run` 可解析 + 实装后测试/启动通过 | QA/ARCH | 已修复 |
 | 2027-01-01 | 决策：`mapper.py` 与 4 个孤立脚本（`xj`/`grok`/`yunwugpt2`/`coze_zhutu`）**移入 `legacy/` 归档**，不删除（在 T2-3 执行） | ARCH | 已定，待执行 |
 | 2027-01-01 | 决策：图片公网中转**保留 + 加开关与大小上限、默认开启**（阶段 5 T5-2 执行） | SEC | 已定，待执行 |
+| 2027-01-01 | T1-1 完成：特征测试 37→**103** 条（新增 `test_sku_matrix`/`test_product_io`/`test_prompt_builders`/`test_platform_maps`），覆盖 SKU 矩阵、序列化恢复、提示词构建、平台映射与 URL 提取 | QA | 已完成 |
+| 2027-01-01 | T1-1 发现缺陷 **P1-12**：`export_product` 未清理 `sku_image`(bytes)，上传过 SKU 图后"导出完整 JSON"抛 `TypeError`；已在 `tests/test_product_io.py` 锁定现状，待修复 | QA | 待修复 |
 
 ### 9.3 接口契约变更记录
 
