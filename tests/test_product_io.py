@@ -25,18 +25,17 @@ def test_导出清空图片bytes并记录张数():
     row = data["stage1"]["sku_rows"][0]
     assert row["images"] == []
     assert row["_image_count"] == 2
-    assert "sku_image" in row  # 现状：sku_image 不被清理（值为 None 时可正常序列化）
+    assert row["sku_image"] is None          # bytes 不序列化
+    assert row["_sku_image_count"] == 0      # 未上传过 SKU 图
 
 
-def test_导出遇到已上传SKU图会崩溃_已知缺陷():
-    """
-    已知缺陷（T1-1 发现，待修复）：export_product 只清空 images，未处理 sku_image。
-    用户上传过 SKU 单图后点"导出完整 JSON"会抛 TypeError。
-    此处先锁定现状，修复时把本用例改为断言正常导出。
-    """
+def test_导出已上传SKU图不再崩溃():
+    """P1-12 修复：sku_image(bytes) 必须被清空，且记录其曾经存在。"""
     p = _product_with_sku(sku_image=b"\x89PNG")
-    with pytest.raises(TypeError):
-        export_product(p)
+    data = json.loads(export_product(p))     # 修复前此处抛 TypeError
+    row = data["stage1"]["sku_rows"][0]
+    assert row["sku_image"] is None
+    assert row["_sku_image_count"] == 1
 
 
 def test_导出丢弃识图结果():
@@ -92,11 +91,13 @@ def test_缺失字段用默认值补齐():
 
 
 def test_恢复后图片bytes为空且清掉张数记录():
-    raw = export_product(_product_with_sku())
+    raw = export_product(_product_with_sku(sku_image=b"\x89PNG"))
     p = load_product(raw)
     row = p["stage1"]["sku_rows"][0]
     assert row["images"] == []
+    assert row["sku_image"] is None
     assert "_image_count" not in row
+    assert "_sku_image_count" not in row
 
 
 def test_恢复后识图结果为空():

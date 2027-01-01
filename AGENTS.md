@@ -156,7 +156,7 @@ stage1 人工录入(含 SKU 行 + 实拍图 bytes / 合成图路径)
 | P1-9 | **失败原因丢失**：`_poll` 超时/失败统一返回 `None`，上层只剩"生成失败" | [image_gen.py L73-L89](image_gen.py#L73-L89) | 无法区分限流、内容审核、服务故障 |
 | P1-10 | **存档信息有损**：重载后实拍图/识图结果必然丢失，`composite` 指向 `/tmp` 临时文件（重启后失效） | [listing.py L20-L62](listing.py#L20-L62)、[app.py L322-L325](app.py#L322-L325) | 用户必须反复重传；跨会话不可续 |
 | P1-11 | **无测试、无 lint/类型检查、无 CI**：0 个测试文件，无 `pytest`/`ruff`/`mypy` 配置（测试已于 T1-1 起步：103 条，仍缺 lint/CI） | 仓库根目录 | 无回归防线，重构风险不可控 |
-| P1-12 | **`export_product` 遇到已上传的 SKU 单图会崩溃**：只清空 `images`，未处理 `sku_image`（bytes），`json.dumps` 抛 `TypeError`。T1-1 特征测试发现 | [ziduan.py export_product](ziduan.py#L267)、写入点 [app.py L267](app.py#L267)、导出入口 [app.py L1646-L1650](app.py#L1646-L1650) | 用户上传过 SKU 图后点"导出完整 JSON"直接报错；已在 `tests/test_product_io.py` 锁定现状，修复时改断言即可 |
+| P1-12 | ~~**`export_product` 遇到已上传的 SKU 单图会崩溃**~~ **已修复（2027-01-01）**：`sku_image`(bytes) 置 `None` 并记录 `_sku_image_count`，`load_product` 对称清理该记录字段 | [ziduan.py export_product](ziduan.py#L293-L317)、写入点 [app.py L280](app.py#L280)、导出入口 [app.py L1660-L1664](app.py#L1660-L1664) | 已关闭：`tests/test_product_io.py::test_导出已上传SKU图不再崩溃` 锁定，103 passed |
 
 ### 3.3 P2（质量债）
 
@@ -446,6 +446,7 @@ PY
 | 2027-01-01 | 决策：图片公网中转**保留 + 加开关与大小上限、默认开启**（阶段 5 T5-2 执行） | SEC | 已定，待执行 |
 | 2027-01-01 | T1-1 完成：特征测试 37→**103** 条（新增 `test_sku_matrix`/`test_product_io`/`test_prompt_builders`/`test_platform_maps`），覆盖 SKU 矩阵、序列化恢复、提示词构建、平台映射与 URL 提取 | QA | 已完成 |
 | 2027-01-01 | T1-1 发现缺陷 **P1-12**：`export_product` 未清理 `sku_image`(bytes)，上传过 SKU 图后"导出完整 JSON"抛 `TypeError`；已在 `tests/test_product_io.py` 锁定现状，待修复 | QA | 待修复 |
+| 2027-01-01 | **P1-12 已修复**：`export_product` 将 `sku_image` 置 `None` 并写 `_sku_image_count`(0/1)（与既有 `_image_count` 对称），`load_product` 恢复时 `sku_image=None` 且 `pop("_sku_image_count")`；测试由 `pytest.raises(TypeError)` 改为断言正常导出 + 往返清理。`pytest -q` 103 passed；`py_compile ziduan/app/listing` 通过；真实导出→`json.loads`→`load_product` 往返验证通过，原 product 对象未被修改。存档链路（`listing.save_product`→`export_sku_rows`）本就无 `sku_image`，未改动 | QA/ARCH | 已修复 |
 
 ### 9.3 接口契约变更记录
 

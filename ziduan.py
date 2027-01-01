@@ -295,17 +295,21 @@ def export_product(product: dict) -> str:
     完整序列化 product 为 JSON 字符串。
     处理不可序列化字段：
     - stage1.sku_rows[].images（bytes）→ 记录张数，不存内容
+    - stage1.sku_rows[].sku_image（bytes）→ 置 None，记录是否存在（_sku_image_count）
     - stage4.sku_main_images[].status=running → 重置为 idle
     """
     import json
 
     p = copy.deepcopy(product)
 
-    # stage1: sku_rows 去掉 images bytes，保留张数
+    # stage1: sku_rows 去掉 images / sku_image bytes，保留张数
     for row in p["stage1"]["sku_rows"]:
         image_count = len(row.get("images", []))
         row["images"] = []               # bytes 不序列化
         row["_image_count"] = image_count  # 记录张数，加载时提示用户重传
+        has_sku_image = bool(row.get("sku_image"))
+        row["sku_image"] = None          # bytes 不序列化
+        row["_sku_image_count"] = 1 if has_sku_image else 0  # 记录是否存在，加载时提示重传
 
     # stage2: 去掉 image_impression（识图结果，重新上图会重新识）
     p["stage2"].pop("image_impression", None)
@@ -325,7 +329,7 @@ def load_product(json_str: str) -> dict:
     """
     从 JSON 字符串恢复 product。
     - 用 EMPTY_PRODUCT 作为基础，递归合并加载数据（缺字段自动补默认值）
-    - sku_rows 恢复 images=[]（需用户重新上传）
+    - sku_rows 恢复 images=[]、sku_image=None（需用户重新上传）
     - stage4 image_paths 校验本地文件是否存在，不存在则重置 status
     返回合并后的 product dict，失败时 raise ValueError。
     """
@@ -350,10 +354,12 @@ def load_product(json_str: str) -> dict:
 
     merge(product, data)
 
-    # ── stage1: sku_rows 补 images 字段 ──
+    # ── stage1: sku_rows 补 images / sku_image 字段 ──
     for row in product["stage1"]["sku_rows"]:
-        row["images"] = []   # bytes 无法从 JSON 恢复，重置为空
-        row.pop("_image_count", None)   # 清掉记录字段
+        row["images"]    = []     # bytes 无法从 JSON 恢复，重置为空
+        row["sku_image"] = None   # bytes 无法从 JSON 恢复，重置为空
+        row.pop("_image_count", None)      # 清掉记录字段
+        row.pop("_sku_image_count", None)  # 清掉记录字段
 
     # ── stage2: 补 image_impression（加载后为空，需重新识图）──
     product["stage2"]["image_impression"] = {}
