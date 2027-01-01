@@ -25,7 +25,9 @@ FEATURES = {
     },
     "图片生成": {
         "purpose": "生成主图与详情图（含参考图上传、生图兜底）",
-        "required": ["YUNWU_API_KEY", "GRSAI_API_KEY", "PT_IMAGE_RELAY_BASE_URL"],
+        # 主 provider 为火山方舟（OpenAI 兼容 images/generations）；
+        # 云雾 / grsai 仅作降级备选，不配也能出图，故不列入必需。
+        "required": ["ARK_API_KEY"],
     },
     "带货视频（普通）": {
         "purpose": "生成两段 10 秒带货视频",

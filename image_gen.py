@@ -13,6 +13,16 @@ HEADERS  = {"Content-Type": "application/json", "Authorization": f"Bearer {API_K
 IMG_DIR  = "images"
 
 YUNWU_API_KEY = os.getenv("YUNWU_API_KEY", "")
+# YUNWU_API_KEY 现被复用于 DeepSeek（见 AGENTS §9.2 决策），此时云雾生图必然失败。
+# 仅当对话 base url 指向云雾时才把云雾当作生图降级 provider，避免每次白等 120s 超时。
+YUNWU_CHAT_BASE_URL = os.getenv("YUNWU_CHAT_BASE_URL", "")
+YUNWU_IMAGE_ENABLED = "yunwu.ai" in YUNWU_CHAT_BASE_URL
+
+# ── 火山方舟（Ark）OpenAI 兼容生图，优先作为主 provider ──
+ARK_API_KEY      = os.getenv("ARK_API_KEY", "")
+ARK_IMAGE_BASE_URL = os.getenv("ARK_IMAGE_BASE_URL", "https://ark.cn-beijing.volces.com/api/v3")
+ARK_IMAGE_MODEL  = os.getenv("ARK_IMAGE_MODEL", "doubao-seedream-5-5-261028")
+ARK_IMAGE_SIZE   = os.getenv("ARK_IMAGE_SIZE", "2K")
 
 os.makedirs(IMG_DIR, exist_ok=True)
 
@@ -140,6 +150,49 @@ def _call_yunwu(prompt: str, model: str,
         return None
 
 
+# ── 火山方舟（Ark）调用：OpenAI 兼容 images/generations ────────
+
+def _call_ark(prompt: str, ref_urls: list[str] | None = None) -> str | None:
+    """
+    调用火山方舟生图，返回图片 URL（失败返回 None，交由上层继续降级）。
+
+    请求体按官方示例：model / prompt / size / response_format=url。
+    参考图通过 `image` 字段传公网 URL（Ark 不接受本地文件）；
+    该字段的取值形态尚未实测验证，失败时会被上层降级逻辑兜住。
+    """
+    if not ARK_API_KEY:
+        return None
+    payload = {
+        "model":           ARK_IMAGE_MODEL,
+        "prompt":          prompt,
+        "size":            ARK_IMAGE_SIZE,
+        "response_format": "url",
+        "watermark":       False,
+        "stream":          False,
+    }
+    if ref_urls:
+        payload["image"] = ref_urls[0] if len(ref_urls) == 1 else ref_urls
+    try:
+        resp = requests.post(
+            f"{ARK_IMAGE_BASE_URL.rstrip('/')}/images/generations",
+            headers={"Authorization": f"Bearer {ARK_API_KEY}",
+                     "Content-Type": "application/json"},
+            json=payload,
+            timeout=(10, 180),
+        )
+        if resp.status_code != 200:
+            print(f"[image_gen] Ark HTTP {resp.status_code}: {resp.text[:200]}")
+            return None
+        data = resp.json().get("data") or []
+        if not data:
+            print(f"[image_gen] Ark 返回无 data: {str(resp.json())[:200]}")
+            return None
+        return data[0].get("url") or data[0].get("b64_json")
+    except Exception as e:
+        print(f"[image_gen] Ark 调用失败: {e}")
+        return None
+
+
 # ── 提交 gptimage2（grsai）────────────────────────────────────
 
 def _submit_gptimage2(prompt: str, model: str, size: str,
@@ -208,16 +261,21 @@ def _worker(index: int, prompt: str, model: str, size: str,
                     print(f"[image_gen] banana {image_size} 失败 index={index}: {e}")
 
         else:
-            # 三级降级：云雾 gpt-image-2-all → 云雾 gpt-image-2 → grsai gpt-image-2
-            print(f"[image_gen] 尝试云雾 gpt-image-2-all index={index}")
-            url = _call_yunwu(prompt, "gpt-image-2-all", ref_urls)
+            # 降级链：Ark（火山方舟）→ 云雾 gpt-image-2-all → 云雾 gpt-image-2 → grsai
+            if ARK_API_KEY:
+                print(f"[image_gen] 尝试 Ark {ARK_IMAGE_MODEL} index={index}")
+                url = _call_ark(prompt, ref_urls)
 
-            if not url:
+            if not url and YUNWU_IMAGE_ENABLED:
+                print(f"[image_gen] 尝试云雾 gpt-image-2-all index={index}")
+                url = _call_yunwu(prompt, "gpt-image-2-all", ref_urls)
+
+            if not url and YUNWU_IMAGE_ENABLED:
                 print(f"[image_gen] 云雾 gpt-image-2-all 失败，降级云雾 gpt-image-2 index={index}")
                 url = _call_yunwu(prompt, "gpt-image-2", ref_urls)
 
-            if not url:
-                print(f"[image_gen] 云雾 gpt-image-2 失败，降级 grsai index={index}")
+            if not url and API_KEY:
+                print(f"[image_gen] 降级 grsai index={index}")
                 task_id = _submit_gptimage2(prompt, "gpt-image-2", size, ref_urls)
                 url     = _poll(task_id)
 
