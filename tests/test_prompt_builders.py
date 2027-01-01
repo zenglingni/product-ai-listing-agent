@@ -2,8 +2,6 @@
 
 只断言"输出里必然出现/必然不出现什么"，不比对全文，避免提示词微调即红。
 """
-import pytest
-
 from prompt import build_image_analysis_prompt, build_stage2_prompt
 from prompt_pdd import build_pdd_form_prompt, build_xiangxitu_prompts, build_zhutu_prompts_llm
 from prompt_video import build_premium_script_prompt, build_video_script_prompt, parse_two_scripts

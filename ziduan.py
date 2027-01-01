@@ -342,7 +342,9 @@ def load_product(json_str: str) -> dict:
         raise ValueError(f"JSON 格式错误: {e}")
 
     # 以 EMPTY_PRODUCT 为基础深拷贝，再逐层覆盖
-    product = copy.deepcopy(EMPTY_PRODUCT)
+    # 显式标注 dict：EMPTY_PRODUCT 是异构字面量，deepcopy 会被推断为 dict[str, object]，
+    # 导致下面按层取子键时 mypy 报 "object is not indexable"（T1-3）
+    product: dict = copy.deepcopy(EMPTY_PRODUCT)
 
     def merge(base: dict, loaded: dict):
         """loaded 里有的字段覆盖 base，base 有但 loaded 没有的保留默认值。"""

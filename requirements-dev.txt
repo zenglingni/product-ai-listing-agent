@@ -1,0 +1,11 @@
+# 开发/校验工具（T1-3）——不参与运行时依赖，部署与生产环境不要安装本文件
+# 安装：.venv/bin/python -m pip install -r requirements-dev.txt
+# 运行时依赖与可复现快照分别见 requirements.txt / requirements.lock
+-r requirements.txt
+
+# 测试框架（此前一直未声明，属 §9.2 遗留项）
+pytest==9.2.0
+
+# 静态检查（版本为 2027-01-01 在本机实测通过的版本）
+ruff==0.17.8
+mypy==2.5.0
