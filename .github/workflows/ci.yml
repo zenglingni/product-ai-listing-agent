@@ -1,0 +1,53 @@
+# CI（T1-4）：只做校验，不做部署
+#
+# 触发：推到 main + 对任何 PR
+# 门槛（与 AGENTS §7.2 一致）：compileall → ruff → mypy → pytest
+# 依赖来源：requirements-dev.txt（运行时依赖 + pytest/ruff/mypy，均固定版本）
+#
+# 说明：不加 pip 缓存（按用户要求）；不使用任何 secrets，
+# 因此本工作流完全无网络副作用，也不会触碰 .env 与 output/ 产物。
+#
+# action 版本：2027-01-01 通过 GitHub API 实测存在（actions/checkout v7.0.1、
+# actions/setup-python v7.1.0，均 node24 运行时），并用 major 标签 @v7 跟随补丁。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: lint + type + test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install dev requirements
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Compile check
+        # 排除本地虚拟环境与运行期产物目录，避免把生成物算进语法检查
+        run: python -m compileall -q . -x '(\.venv|node_modules|output|images)'
+
+      - name: Ruff
+        run: ruff check .
+
+      - name: Mypy
+        run: mypy
+
+      - name: Pytest
+        run: python -m pytest -q
