@@ -1,0 +1,41 @@
+# 传递依赖快照：由 pip 在干净 venv 中真实解析 requirements.txt 后 freeze 生成
+# 生成环境：Python 3.12.12 / macOS / 索引 https://pypi.tuna.tsinghua.edu.cn/simple
+# 校验方式：pip check 无冲突 + pip install --dry-run --ignore-installed 可解析
+# 升级任何直接依赖后需重新生成本文件，并重跑 pytest 与 stage1-5 冒烟
+altair==6.4.0
+anyio==4.17.0
+attrs==26.2.0
+blinker==1.9.0
+certifi==2026.11.20
+charset-normalizer==3.5.3
+click==8.5.1
+h11==0.16.0
+httptools==0.9.0
+idna==3.22
+itsdangerous==2.2.0
+Jinja2==3.1.6
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+MarkupSafe==3.0.4
+narwhals==2.31.0
+numpy==2.6.0
+packaging==26.4
+pandas==3.1.2
+pillow==11.3.0
+protobuf==7.37.1
+pyarrow==25.0.1
+pydeck==0.9.4
+python-dateutil==4.0.0
+python-dotenv==1.0.1
+python-multipart==0.0.37
+referencing==0.37.0
+requests==2.32.5
+rpds-py==2026.12.2
+starlette==1.11.2
+streamlit==1.62.0
+toml==0.10.2
+typing_extensions==4.16.0
+tzdata==2026.6
+urllib3==2.8.1
+uvicorn==0.58.0
+websockets==16.1.1

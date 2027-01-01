@@ -1,7 +1,7 @@
 # Streamlit 主应用：串起商品信息、AI 文案、平台适配和视频、图片生成流程。
 """
 多平台跨境电商系统 — 阶段一 + 阶段二
-Streamlit 1.37.1
+Streamlit 1.62.0（版本以 requirements.txt 锁定值为准）
 """
 import json
 import os
