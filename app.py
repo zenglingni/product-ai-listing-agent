@@ -1181,7 +1181,7 @@ def render_stage4():
                     cols = st.columns(min(len(item["image_paths"]), 5))
                     for j, path in enumerate(item["image_paths"][:5]):
                         with cols[j]:
-                            try:    st.image(path, use_column_width=True)
+                            try:    st.image(path, width="stretch")
                             except: st.caption(f"图{j+1}")
                 elif item["status"] == "error":
                     st.error(item.get("error","生成失败")[:200])
@@ -1255,7 +1255,7 @@ def render_stage4():
                 thumb_cols = st.columns(cols_per_row)
                 for j, path in enumerate(paths[row_start:row_start+cols_per_row]):
                     with thumb_cols[j]:
-                        try:    st.image(path, use_column_width=True)
+                        try:    st.image(path, width="stretch")
                         except: st.caption(f"图{row_start+j+1}")
 
     st.divider()
@@ -1426,7 +1426,7 @@ def _render_normal_video(s1, s2, s5):
     new_selected = []
     for i, img in enumerate(all_imgs):
         with cols[i % 5]:
-            st.image(img["bytes"], caption=img["label"], use_column_width=True)
+            st.image(img["bytes"], caption=img["label"], width="stretch")
             if st.checkbox("选", key=f"s5_sel_{i}", value=(img["label"] in selected_keys)):
                 new_selected.append(img)
     s5["selected_images"] = new_selected
