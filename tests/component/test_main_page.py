@@ -28,6 +28,12 @@ def test_主页配置齐全时不提示缺失配置(make_app, monkeypatch):
     验证点：`_render_config_status` 走「无缺失」分支，不渲染任何缺失告警。
 
     预期结果：无 exception，页面没有「AI 服务未配置」告警。
+
+    C-4（2027-01-02 CI 失败修复）：本用例曾在 CI 上失败、本机却通过 ——
+    原因是渲染端用 `from config import missing_config` 把函数绑死了，打桩不生效，
+    本机又因存在 `.env`、缺失列表天然为空而"碰巧绿"。除了把渲染端改为调用时读模块属性，
+    这里追加一段"补丁必须生效"的反向断言：打桩成有缺失时横幅必须出现。
+    这样即使将来有人再写回值导入，本用例会立刻变红，而不是靠环境侥幸。
     """
     import config
 
@@ -37,6 +43,18 @@ def test_主页配置齐全时不提示缺失配置(make_app, monkeypatch):
 
     assert not at.exception, at.exception[0].message
     assert not any("未配置" in w.value for w in at.warning)
+
+    # 反向验证：同一打桩点改为返回 1 项缺失，横幅必须出现（证明打桩点确实被读取）
+    # 桩数据照 config.missing_config 的真实 schema 构造（feature/purpose/missing 三键）
+    monkeypatch.setattr(config, "missing_config", lambda: [
+        {"feature": "文案生成",
+         "purpose": "打桩用：验证横幅渲染路径",
+         "missing": ["DEEPSEEK_API_KEY"]},
+    ])
+    at2 = make_app().run()
+
+    assert not at2.exception, at2.exception[0].message
+    assert any("未配置" in w.value for w in at2.warning), "打桩未生效：渲染端没有读取 config.missing_config"
 
 
 def test_主页保存当前商品(make_app, build_product, sandbox):

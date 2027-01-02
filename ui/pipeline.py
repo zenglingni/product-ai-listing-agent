@@ -14,7 +14,12 @@ import image_gen
 import llm
 import video_gen
 
-from config import format_missing_report, missing_config
+# C-4（2027-01-02 CI 修复）：这里**必须**用模块级属性访问，不能 `from config import missing_config`。
+# 原因：值导入会在本模块导入时就把函数对象绑定住，`monkeypatch.setattr(config, "missing_config", ...)`
+# 改的是 config 模块属性，本模块仍指向旧对象，打桩静默失效。
+# 该缺陷曾被本机 `.env` 配置齐全掩盖（缺失列表天然为空），在无 `.env` 的 CI 上才暴露为
+# `test_主页配置齐全时不提示缺失配置` 失败。
+import config as _config
 from listing import (list_listings, list_products, load_product_base, save_product)
 from prompt import (SYSTEM_PROMPT, VISION_SYSTEM_PROMPT,
                     build_image_analysis_prompt, build_stage2_prompt)
@@ -42,14 +47,18 @@ def init_state():
 
 
 def _render_config_status():
-    """启动即提示缺失的 AI 服务配置。非阻断：只提示，不阻止录入/查看/导出。"""
-    missing = missing_config()
+    """启动即提示缺失的 AI 服务配置。非阻断：只提示，不阻止录入/查看/导出。
+
+    C-4：`missing_config` / `format_missing_report` 均在**调用时**从 `config` 模块属性取，
+    保证测试可以用 monkeypatch 控制这两者，不受本机 `.env` 是否存在的影响。
+    """
+    missing = _config.missing_config()
     if not missing:
         return
     names = "、".join(m["feature"] for m in missing)
     st.warning(f"检测到 {len(missing)} 项 AI 服务未配置：{names}（数据录入、查看、导出不受影响）")
     with st.expander("查看缺失的配置项"):
-        st.text(format_missing_report(missing))
+        st.text(_config.format_missing_report(missing))
         st.caption("在项目根目录 .env 中补齐后刷新页面即可，可参考 .env.example。")
 
 
