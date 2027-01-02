@@ -166,6 +166,25 @@
 
 ---
 
+### 1.8 P5 结果（L2 组件层，2027-01-02）
+
+新增 7 个文件（`tests/component/`）：共享 `conftest.py` + `test_main_page.py` + `test_stage1~5_render.py`。
+
+| 项 | P4 后 | P5 后 |
+| --- | --- | --- |
+| `app.py` 覆盖率（分母 B） | 26% | **92%**（1293 stmts / 107 miss） |
+| 用例总数 | 429 | **499**（+70） |
+| 全量执行时长 | 2.7s | **30.2s**（C-8 门限 120s，达标） |
+
+- 技术路线：`AppTest.from_file("app.py")` + **预置 `session_state["product"]`** 命中各阶段渲染分支，再点击按钮驱动状态机（idle/running/done/failed）。
+- **打桩边界已核验**（grep 全部 `monkeypatch.setattr`）：只替换 provider 边界与落盘目录 —— `llm` 20 处、`video_gen` 18、`image_gen` 7、`listing` 3（`PRODUCTS_DIR`/`LISTINGS_DIR`）、`cozedaihuo` 3、`capture` 3（`MAPS_DIR`）、`config` 1（`missing_config`）；**无任何 `setattr(app, ...)`**，`ziduan`/`prompt*` 逻辑真实执行。
+- **零脏数据已核验**：`find output images platform_maps -newermt '-40 minutes'` 无新增文件；`git status` 只有 `tests/component/` 下 7 个新文件。
+- 断言为具体值（如 `"请先在阶段一生成合成图" in warnings`、`s5["script_status"] == "done"`、`selected[0]["label"] == "棕色 参考图1"`）。
+- 进程说明：本阶段执行中途发生网络中断，子代理回报丢失，上述数字由我**独立重跑**验证（`pytest -q` 499 passed / `--cov=app` 92% / `ruff` / `mypy` 全绿）。
+
+---
+
+
 ## 2. 目标与验收标准（对齐行业通用口径）
 
 ### 2.1 覆盖率口径定义（必须先定义分母，否则 80% 不可达）
