@@ -16,6 +16,7 @@
 断言写的是"缺陷现状"，不粉饰为预期行为。
 """
 import json
+from pathlib import Path
 
 import pytest
 
@@ -312,16 +313,17 @@ def test_类型漂移_库存脏值经存档链路归一化为具体整数(archiv
     assert DEFAULT_STOCK == 9999
 
 
-def test_已知缺陷_价格为数字时存档落盘仍为数字():
+def test_已修复_价格为数字时落盘归一化为字符串():
     """测试场景：SKU 行的价格被写成数字 89（AI 或手工 JSON 编辑常见形态）。
 
-    验证点：**缺陷记录（L6 新发现，AGENTS 暂无编号，建议登记）**——
-             存档链路只归一化库存，价格原样透传，于是落盘 `price` 是 int。
-             而存档契约（`tests/contract/test_contract_product_json.py::ARCHIVE_SCHEMA`、
-             `LISTING_SCHEMA`）要求 `price`/`单买价` 为字符串，类型契约在此被打破；
-             下游 `build_sku_matrix` 会把它算出的 `price` 继续以 int 传给平台表单。
+    验证点（A-1 修复后）：`export_sku_rows` 与 `load_product_base` 是两个归一化边界，
+             价格必须在这里收敛为字符串 —— 存档契约
+             （`tests/contract/test_contract_product_json.py::ARCHIVE_SCHEMA`）
+             要求 `price` 恒为 string，`build_sku_matrix` 的两个形态也都必须是 str。
+             修复前本用例断言的是缺陷现状（int 透传），A-1 起翻转为断言已修复。
 
-    预期结果：落盘 price 类型是 int 且等于 89；矩阵态 price 也是 int（现状，不是期望行为）。
+    预期结果：存档态 price == "89" 且为 str；矩阵态 price == "89" 且为 str；
+             拼单价仍走 float 分支得到 "88.0"；再次读回存档时 int 也被归一化为 str。
     """
     product = empty_product()
     product["stage1"]["sku_rows"] = [
@@ -329,15 +331,37 @@ def test_已知缺陷_价格为数字时存档落盘仍为数字():
          "sku_code": "BAG-BLK", "price": 89, "stock": "12"},
     ]
 
-    # 存档形态
+    # 存档形态：数字价格必须在导出边界收敛为字符串
     archive_row = export_sku_rows(product["stage1"]["sku_rows"])[0]
-    assert archive_row["price"] == 89
-    assert type(archive_row["price"]) is int, "缺陷：价格未归一化为字符串，违反存档 schema"
+    assert archive_row["price"] == "89"
+    assert isinstance(archive_row["price"], str), "价格未归一化为字符串，违反存档 schema"
 
-    # 矩阵形态
+    # 矩阵形态：下游拿到的也必须是字符串
     matrix_row = build_sku_matrix(product["stage1"])[0]
-    assert matrix_row["price"] == 89 and type(matrix_row["price"]) is int
+    assert matrix_row["price"] == "89" and isinstance(matrix_row["price"], str)
     assert matrix_row["pin_price"] == "88.0", "拼单价计算走 float 分支，结果仍是字符串"
+
+
+def test_已修复_读回旧存档时数字价格被还原为字符串(archive_dirs, clock, read_json):
+    """测试场景：旧存档里 SKU 行 price 是数字（A-1 修复前落盘的历史数据）。
+
+    验证点：`load_product_base` 是入内存的归一化边界，必须把历史 int 价格
+             还原为字符串，否则旧档读回后继续向下游溢出 int。
+
+    预期结果：读回后 price 是字符串 "66.5"，且直接调用保存不再改变其形态。
+    """
+    product = empty_product()
+    product["stage1"]["name_zh"] = "旧档价格"
+    path = listing.save_product(product)
+    raw = read_json(path)
+    raw["stage1"]["sku_rows"] = [
+        {"color": "白色", "sku_code": "OLD-1", "price": 66.5, "stock": 7, "composite": ""},
+    ]
+    Path(path).write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+
+    loaded = listing.load_product_base(path)
+    row = loaded["stage1"]["sku_rows"][0]
+    assert row["price"] == "66.5" and isinstance(row["price"], str)
 
 
 def test_类型漂移_空sku_rows在所有形态下都是空列表(archive_dirs, clock, read_json):

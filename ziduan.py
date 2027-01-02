@@ -206,7 +206,7 @@ def build_sku_matrix(s1: dict) -> list[dict]:
     if not axis2_vals:
         # 只有一个轴
         for row in rows:
-            price_str = row.get("price", "")
+            price_str = _normalize_price_str(row.get("price"))
             try:
                 price     = float(price_str)
                 pin_price = str(round(max(price - diff, 0), 2))
@@ -223,7 +223,7 @@ def build_sku_matrix(s1: dict) -> list[dict]:
     else:
         # 两个轴，笛卡尔积
         for row in rows:
-            price_str = row.get("price", "")
+            price_str = _normalize_price_str(row.get("price"))
             try:
                 price     = float(price_str)
                 pin_price = str(round(max(price - diff, 0), 2))
@@ -306,14 +306,48 @@ def safe_filename_segment(value, fallback: str = "未命名",
     return _truncate_utf8(name, max_bytes)
 
 
+def _normalize_price_str(value) -> str:
+    """
+    价格归一化为字符串，永不抛异常。
+
+    设计意图（A-1，2027-01-02）：存档契约要求 `price` 恒为字符串
+    （见 tests/contract/test_contract_product_json.py 的 ARCHIVE_SCHEMA），
+    但 AI 生成的 JSON 与手工编辑的存档经常把价格写成数字 89。
+    原样透传会让落盘类型变成 int，并沿"存档 → SKU 矩阵 → 平台表单"
+    一路溢出，最终违反 LISTING_SCHEMA 的 `单买价` 必须是字符串。
+
+    与 `_normalize_stock` 的分工差异：库存要参与数值语义（归一为整数），
+    价格**不做数值改写**，因为用户输入的小数位（"89.00"）对账时不能丢：
+    - 字符串：只 strip，原样保留精度与格式；
+    - int / float：用 `format(v, "g")` 去掉浮点尾零（89.0 → "89"）；
+    - None / 空白 / bool / nan / inf：归一为空串，绝不把 "nan" 写进存档。
+    """
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, bool):        # bool 是 int 的子类，必须先挡掉再走数值分支
+        return ""
+    if isinstance(value, (int, float)):
+        if isinstance(value, float) and not math.isfinite(value):
+            return ""
+        return format(value, "g")
+    return str(value).strip()
+
+
 def export_sku_rows(sku_rows: list) -> list:
-    """导出时处理 SKU 行：去掉 images，stock 归一化为整数，缺失字段取默认值。"""
+    """
+    导出时处理 SKU 行：去掉 images，price 归一化为字符串，stock 归一化为整数，缺失字段取默认值。
+
+    这是"出内存"的唯一归一化边界（design.md §7）：下游存档、矩阵、平台表单
+    都依赖这里的类型收敛，因此禁止在其他模块重复做隐式转换。
+    """
     result = []
     for row in sku_rows:
         result.append({
             "color":     row.get("color", ""),
             "sku_code":  row.get("sku_code", ""),
-            "price":     row.get("price", ""),
+            "price":     _normalize_price_str(row.get("price")),
             "stock":     _normalize_stock(row.get("stock")),
             "composite": row.get("composite", ""),  # 保留合成图路径
         })

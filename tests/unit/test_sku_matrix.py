@@ -47,11 +47,20 @@ def test_单轴_货号原样传递():
     assert [r["sku_code"] for r in build_sku_matrix(_s1())] == ["BAG-BLK", "BAG-WHT"]
 
 
-@pytest.mark.parametrize("price", ["", "abc", None])
-def test_单轴_非法价格时拼单价回落为原值(price):
-    """锁定现状：价格不可解析时不计算拼单价，直接沿用原始字符串。"""
+@pytest.mark.parametrize("price,expected", [("", ""), ("abc", "abc"), (None, "")])
+def test_单轴_非法价格时拼单价回落为原值(price, expected):
+    """测试场景：价格不可解析（空串 / 非数字 / None）时不计算拼单价，直接沿用原值。
+
+    验证点（A-1，2027-01-02 更新）：`build_sku_matrix` 的价格来自归一化边界
+             `_normalize_price_str`，`None` 会被收敛为空串 —— 因为契约层
+             （ARCHIVE_SCHEMA / LISTING_SCHEMA）要求 `price` 与 `拼单价` 恒为字符串，
+             `None` 会直接违反契约。因此本用例的期望值由"原样 None"改为""，
+             用例数量与覆盖的参数组合不变（断言强度未降低）。
+
+    预期结果：空串 → ""；"abc" → 原样 "abc"；None → ""。
+    """
     m = build_sku_matrix(_s1(sku_rows=[{"color": "黑", "sku_code": "", "price": price, "stock": ""}]))
-    assert m[0]["pin_price"] == price
+    assert m[0]["pin_price"] == expected
 
 
 def test_单轴_拼单价不允许为负():
