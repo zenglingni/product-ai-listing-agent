@@ -127,7 +127,7 @@ def test_扫描器反例_假源码必须命中():
         "import os",
         "API" + "_KEY = \"" + fake_key + "\"",          # 命中：sk- 前缀 + 密钥赋值
         "HEADERS = {\"Authorization\": \"Bear" + "er abcdefghijklmnopqrstuvwxyz012345\"}",  # 命中：Bearer
-        "COZE_" + "TOKEN = \"" + "coze-live-abcdefgh\"",  # 命中：密钥赋值
+        "SERVICE_" + "TOKEN = \"" + "live-abcdefgh\"",  # 命中：密钥赋值
         "url = \"https://api.example.com/v1?tok" + "en=abcdef123456\"",  # 命中：URL 查询串
         "# 普通注释与普通代码不应命中",
         "size = \"1024x1024\"",

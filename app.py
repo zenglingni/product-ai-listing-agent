@@ -14,11 +14,9 @@ from llm     import call_llm_json, call_llm_vision_json
 from ziduan  import empty_product, make_sku_row, export_sku_rows, export_product, load_product, build_sku_matrix, OUTPUT_FIELDS, PDD_OUTPUT_FIELDS, CATEGORY_OPTIONS, DEFAULT_STOCK
 from prompt  import SYSTEM_PROMPT, VISION_SYSTEM_PROMPT, build_stage2_prompt, build_image_analysis_prompt
 from prompt_pdd import build_pdd_prompt, PDD_ATTR_OPTIONS
-from coze_workflow import run_workflow, WORKFLOWS, WORKFLOW_LABELS
 from prompt_video import (build_video_script_prompt, VIDEO_SCRIPT_SYSTEM_PROMPT,
-                           parse_two_scripts, build_premium_script_prompt, VIDEO_PREMIUM_SYSTEM_PROMPT)
+                           parse_two_scripts)
 from listing      import save_product, list_products, load_product_base, save_listing, list_listings
-from cozedaihuo   import run_video_workflow
 from video_gen    import (create_video, query_task, download_video, POLL_TIMEOUT, POLL_INTERVAL,
                           FINAL_STATUSES, SUCCESS_STATUSES, extract_video_url, SAVE_DIR)
 from image_gen    import generate_shot_images, GPTIMAGE2_MODELS, BANANA_MODELS
@@ -1320,99 +1318,7 @@ def render_stage5():
     s2 = st.session_state.product["stage2"]
     s5 = st.session_state.product["stage5"]
 
-    tab1, tab2 = st.tabs(["🎬 普通带货（2×10秒）", "✨ 精品带货（15秒）"])
-    with tab2:
-        _render_premium_video(s1, s2)
-    with tab1:
-        _render_normal_video(s1, s2, s5)
-
-
-def _render_premium_video(s1, s2):
-    from llm import call_llm
-    import os as _osp
-    s5 = st.session_state.product["stage5"]
-    s5.setdefault("premium_video_status", "idle")
-    s5.setdefault("premium_video_urls",   [])
-    s5.setdefault("premium_video_paths",  [])
-
-    # ── 上半：15秒口播文案 ──
-    st.subheader("精品带货文案（15秒）")
-    if "premium_script" not in st.session_state:
-        st.session_state.premium_script = ""
-    if st.button("🤖 生成15秒精品文案", type="primary"):
-        with st.spinner("生成中..."):
-            try:
-                st.session_state.premium_script = call_llm(
-                    build_premium_script_prompt(s1, s2), VIDEO_PREMIUM_SYSTEM_PROMPT)
-                st.rerun()
-            except Exception as e:
-                st.error(f"生成失败：{e}")
-    if st.session_state.premium_script:
-        st.session_state.premium_script = st.text_area(
-            "精品带货文案（可编辑）",
-            value=st.session_state.premium_script, height=200, key="premium_script_area")
-
-    st.divider()
-
-    # ── 下半：精致带货视频（coze工作流）──
-    st.subheader("精致带货视频")
-    st.caption("使用合成图 + 卖点 + 产品名，调用 AI 工作流生成")
-
-    # 找合成图
-    composite_bytes = None
-    composite_color = ""
-    for row in s1["sku_rows"]:
-        if row.get("composite") and _osp.path.exists(row["composite"]):
-            composite_bytes = open(row["composite"], "rb").read()
-            composite_color = row["color"]
-            break
-
-    if not composite_bytes:
-        st.warning("请先在阶段一生成合成图")
-    else:
-        st.caption(f"参考图：{composite_color}（合成图）")
-        maidian = "；".join(s2.get("selling_points", [])[:3])
-        name    = s1.get("name_zh", "")
-        st.caption(f"卖点：{maidian}")
-        st.caption(f"产品名：{name}")
-
-        if s5["premium_video_status"] == "idle":
-            if st.button("🎬 生成精致带货视频", type="primary", use_container_width=True):
-                s5["premium_video_status"] = "running"
-                st.rerun()
-
-        if s5["premium_video_status"] == "running":
-            with st.spinner("精致视频生成中，约需 2-5 分钟..."):
-                try:
-                    result = run_video_workflow(
-                        image_bytes = composite_bytes,
-                        maidian     = maidian,
-                        filename    = f"{composite_color}_composite.jpg",
-                        name        = name,
-                    )
-                    s5["premium_video_urls"]  = result["video_urls"]
-                    s5["premium_video_paths"] = result["video_paths"]
-                    s5["premium_video_status"] = "done"
-                    st.rerun()
-                except Exception as e:
-                    s5["premium_video_status"] = "error"
-                    st.error(f"生成失败：{e}")
-
-        if s5["premium_video_status"] == "done":
-            st.success(f"✅ 生成 {len(s5['premium_video_paths'])} 个视频")
-            for path in s5["premium_video_paths"]:
-                try:    st.video(path)
-                except: st.caption(path)
-            if st.button("🔄 重新生成精致视频", key="premium_retry"):
-                s5["premium_video_status"] = "idle"
-                s5["premium_video_urls"]   = []
-                s5["premium_video_paths"]  = []
-                st.rerun()
-
-        if s5["premium_video_status"] == "error":
-            if st.button("🔄 重试", key="premium_retry_err"):
-                s5["premium_video_status"] = "idle"
-                st.rerun()
+    _render_normal_video(s1, s2, s5)
 
 
 def _render_normal_video(s1, s2, s5):
@@ -1838,9 +1744,9 @@ def main():
                 _gen_detail()
                 prog.progress(70)
 
-                # ── ⑥⑦ 两种视频并发 ─────────────────────────────
+                # ── ⑥ 普通带货视频 ───────────────────────────────
                 if gen_video:
-                    status.info("⑥⑦ 并发提交普通带货视频 + 精致带货视频...")
+                    status.info("⑥ 生成普通带货视频...")
                     s5 = st.session_state.product["stage5"]
                     ref_bytes, ref_name = get_ref_img()
 
@@ -1855,25 +1761,7 @@ def main():
                         except Exception as e:
                             errors.append(f"普通视频: {e}")
 
-                    def _gen_premium():
-                        if not ref_bytes: return
-                        try:
-                            result = run_video_workflow(
-                                image_bytes = ref_bytes,
-                                maidian     = "；".join(s2.get("selling_points",[])[:3]),
-                                filename    = ref_name,
-                                name        = s1.get("name_zh",""),
-                            )
-                            s5["premium_video_urls"]   = result["video_urls"]
-                            s5["premium_video_paths"]  = result["video_paths"]
-                            s5["premium_video_status"] = "done"
-                        except Exception as e:
-                            errors.append(f"精致视频: {e}")
-
-                    t_normal  = threading.Thread(target=_gen_normal,  daemon=True)
-                    t_premium = threading.Thread(target=_gen_premium, daemon=True)
-                    t_normal.start();  t_premium.start()
-                    t_normal.join();   t_premium.join()
+                    _gen_normal()
                 prog.progress(100)
 
                 save_product(st.session_state.product)

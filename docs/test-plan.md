@@ -40,18 +40,18 @@
 
 | 模块 | 行数 | 性质 | 现有测试落点 |
 | --- | --- | --- | --- |
-| `app.py` | 1914 | Streamlit UI + 流程编排 | 仅 `test_app_smoke.py`（3 条 AppTest） |
+| `app.py` | 1802 | Streamlit UI + 流程编排 | `test_app_smoke.py`（3 条 AppTest） |
 | `image_gen.py` | 397 | 生图 provider 降级链 | `test_image_gen_ark.py` |
 | `ziduan.py` | 386 | 数据模型 / SKU 矩阵 / 序列化 | `test_sku_matrix.py`、`test_export_sku_rows.py` |
-| `coze_workflow.py` | 372 | Coze SSE 工作流 | **无** |
 | `prompt_pdd.py` | 349 | PDD 提示词与表单 | `test_prompt_builders.py`（部分） |
 | `llm.py` | 279 | 文本/识图 + 中转上传 | `test_llm_fake.py`、`test_relay_guard.py` |
-| `grok.py` / `xj.py` / `coze_zhutu.py` / `yunwugpt2.py` | 217/182/231/49 | **孤立试验脚本（死代码，待 T2-3 归档）** | 无（不纳入分母） |
+| `grok.py` / `xj.py` / `yunwugpt2.py` | 217/182/49 | **孤立试验脚本（死代码，待 T2-3 归档）** | 无（不纳入分母） |
 | `video_gen.py` | 167 | 视频提交/轮询/下载 | `test_video_gen.py` |
-| `cozedaihuo.py` | 160 | Coze 视频工作流 | **无** |
-| `prompt.py` / `prompt_video.py` | 136/126 | 提示词构建 | `test_prompt_builders.py` |
+| `prompt.py` / `prompt_video.py` | 136/75 | 提示词构建 | `test_prompt_builders.py` |
 | `listing.py` | 106 | 存档读写 | `test_product_io.py` |
 | `config.py` | 74 | 配置声明 | `test_config.py` |
+
+> 2027-01-02 变更：`coze_workflow.py` / `cozedaihuo.py` / `coze_zhutu.py` 已随功能下线删除（决策见 [checklist.md](../checklist.md) §8-3），本表与分母 A 同步由 12 个模块收敛为 10 个。
 
 ### 1.3 现状 → 八层目标的缺口（Gap 表）
 
@@ -225,7 +225,7 @@
 | 超长类目名 | **已锁定缺口** | 300 字符类目不截断，`save_listing` 抛裸 `OSError`（P1-9 失败原因丢失） |
 | 上传体积 | **已知缺口** | `app.py` 6 处 `st.file_uploader` 均未传 `max_upload_size`；bytes 原样入 `session_state`（P3-2） |
 | 第三方外传 | **已知缺口** | 配了中转地址后实拍图无条件 `files=` 外传，仓库无开关（P3-1）；对照 `llm._upload_to_relay` 空地址抛可读 `RuntimeError`，而 `image_gen._upload_image` 静默返回 `None`（P1-6） |
-| 静默吞异常 | **按基线冻结** | 纯 `pass` 处理器实测 9 处（app 4、listing 2、coze_workflow 1、cozedaihuo 1、coze_zhutu 1），只减不增（M-05 目标 0） |
+| 静默吞异常 | **按基线冻结** | 纯 `pass` 处理器实测 6 处（app 4、listing 2；原 9 处含 Coze 3 处，已随模块删除），只减不增（M-05 目标 0） |
 
 - **扫描器反例验证**：注入含 `sk-XXXX…` 的假源码 → 命中 2 条规则；纯 `pass` 扫描器对假源码精确识别 `[3, 7]` 且不误报 `print(e)`/`raise`。证明扫描不是空转。
 - **ARCH 独立复现（platform 穿越）**：
@@ -310,6 +310,18 @@
 
 **交付**：仓库根目录 `checklist.md`（P0–P10 逐条 通过/失败/未验证 + C-1~C-13 实测值 + 剩余风险）。
 
+**P10 之后（2027-01-02）基线回填：Coze 功能下线**（评估详见 [checklist.md](../checklist.md) §8-3）
+
+| 项 | 变更后实测 | 说明 |
+| --- | --- | --- |
+| 分母 A | **99%**（890 stmts / 2 miss / 266 branch / 2 partial） | 模块数 12 → 10（删 `coze_workflow`/`cozedaihuo`） |
+| `app.py` | **89%**（1210 stmts / 110 miss） | 删除精品视频渲染与一键流程精品线程 |
+| 用例总数 | **546**（默认 532 passed + perf 11 + e2e 3） | -44 条：`test_coze_workflow_sse.py` 31 + 精品用例 4 + 精品提示词 1 + `_extract_urls` 7 + 中转保护 1 |
+| 默认路径 | `532 passed, 14 deselected` / **79.59s** | 3 次连跑 0 失败（含 1 次死代理离线） |
+| 分层用例数 | 单元 155 / 组件 70 / 集成 130 / 契约 101 / E2E 3 / 数据一致性 52 / 性能 11 / 安全 24 | C-7 口径 256 : 182 : 73 = **3.5 : 2.5 : 1**（仍未达标，未下调阈值） |
+
+> 门禁阈值（分母 A ≥80% / `app.py` ≥60%）未改动；§1.4 的 P0 基线表按历史记录保留，其中 Coze 两模块行已失效。
+
 ---
 
 
@@ -322,7 +334,7 @@
 - **分母 A（逻辑层，计入覆盖率门禁）**：`ziduan.py`、`listing.py`、`config.py`、`llm.py`、`image_gen.py`、`video_gen.py`、`prompt*.py`、`platform_maps/capture.py`
   　**不含** `platform_maps/mapper.py`（全仓库零引用死代码，决策见 §1.4-3）
 - **分母 B（UI 编排层，单独计分）**：`app.py` —— 只做组件层（AppTest）覆盖统计，阈值另设
-- **排除**：`grok.py`、`xj.py`、`yunwugpt2.py`、`coze_zhutu.py`（AGENTS §3.3 P2-1 已判定死代码，T2-3 归档）、`re/my-video/**`
+- **排除**：`grok.py`、`xj.py`、`yunwugpt2.py`（AGENTS §3.3 P2-1 已判定死代码，T2-3 归档）、`re/my-video/**`；`coze_zhutu.py` 已于 2027-01-02 删除
 
 ### 2.2 阈值表（本项目验收标准）
 

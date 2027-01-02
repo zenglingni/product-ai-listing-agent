@@ -29,7 +29,6 @@ The project follows a staged product-content pipeline:
 - AI-assisted product title, selling point, description, specification, keyword, and SEO generation.
 - Vision analysis for uploaded product photos.
 - Marketplace field mapping examples, including PDD category mapping data.
-- Coze workflow hooks for product main images, detail images, and selling videos.
 - Yunwu / GRS-style image and video generation wrappers.
 - Remotion template project for product video composition.
 - Local-first output strategy: generated media, local drafts, and runtime data are ignored by Git by default.
@@ -55,8 +54,6 @@ prompt_video.py         Selling-video prompt helpers
 listing.py              Local product/listing persistence
 image_gen.py            Image generation helpers
 video_gen.py            Video generation helpers
-coze_workflow.py        Generic Coze workflow driver
-cozedaihuo.py           Selling-video Coze workflow wrapper
 platform_maps/          Platform field mapping examples
 re/my-video/            Remotion product-video template
 docs/assets/            Public README assets
@@ -89,25 +86,19 @@ YUNWU_API_KEY=
 GRSAI_API_KEY=
 PT_IMAGE_RELAY_BASE_URL=
 PT_IMAGE_RELAY_URL=
-COZE_TOKEN=
-COZE_MIHE_KEY=
-COZE_WORKFLOW_ZHUTU_ID=
-COZE_WORKFLOW_XIANGXITU_ID=
-COZE_WORKFLOW_XIANGXITU2_ID=
-COZE_WORKFLOW_VIDEO_ID=
 ```
 
-The open-source version intentionally does not include private API keys, Coze PATs, workflow IDs, image relay servers, generated images, videos, or local output data.
+The open-source version intentionally does not include private API keys, image relay servers, generated images, videos, or local output data.
 
 ## GitHub Topics
 
 Recommended repository topics:
 
-`ai-ecommerce`, `product-listing`, `cross-border-ecommerce`, `marketplace-automation`, `product-copywriting`, `image-generation`, `video-generation`, `streamlit`, `remotion`, `coze-workflow`, `tiktok-shop`, `shopify`, `amazon-listing`, `pdd`, `sku-generator`, `seo-keywords`
+`ai-ecommerce`, `product-listing`, `cross-border-ecommerce`, `marketplace-automation`, `product-copywriting`, `image-generation`, `video-generation`, `streamlit`, `remotion`, `tiktok-shop`, `shopify`, `amazon-listing`, `pdd`, `sku-generator`, `seo-keywords`
 
 ## Keywords
 
-AI ecommerce, product listing, cross-border ecommerce, marketplace automation, product copywriting, AI product description, AI product photography, product image generation, product video generation, listing optimizer, Amazon listing, Shopify product description, TikTok Shop listing, Pinduoduo listing, PDD listing, SKU generator, SEO keywords, product content pipeline, Coze workflow, Remotion video, Streamlit app.
+AI ecommerce, product listing, cross-border ecommerce, marketplace automation, product copywriting, AI product description, AI product photography, product image generation, product video generation, listing optimizer, Amazon listing, Shopify product description, TikTok Shop listing, Pinduoduo listing, PDD listing, SKU generator, SEO keywords, product content pipeline, Remotion video, Streamlit app.
 
 中文关键词：AI 电商、商品上架、跨境电商、商品文案、商品详情页、AI 生成主图、AI 生成详情图、带货视频、商品视频生成、上架字段映射、SKU 矩阵、Amazon Listing、Shopify 商品描述、TikTok Shop、拼多多上架、PDD 上架、SEO 关键词、商品内容自动化、浏览器插件一键上架。
 

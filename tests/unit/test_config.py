@@ -14,9 +14,6 @@ ALL_KEYS = [
     "GRSAI_API_KEY",
     "ARK_API_KEY",
     "ZHIPU_API_KEY",
-    "COZE_TOKEN",
-    "COZE_MIHE_KEY",
-    "COZE_WORKFLOW_VIDEO_ID",
 ]
 
 
@@ -47,9 +44,8 @@ def test_全部配置齐全时无缺失提示(clean_env):
 
 
 def test_只报告确实缺失的功能组(clean_env):
-    # 配齐 YUNWU + 中转 + Coze 视频 + 智谱视频，仅留 图片生成 的键为空
-    for k in ["YUNWU_API_KEY", "PT_IMAGE_RELAY_URL", "ZHIPU_API_KEY",
-              "COZE_TOKEN", "COZE_MIHE_KEY", "COZE_WORKFLOW_VIDEO_ID"]:
+    # 配齐 YUNWU + 中转 + 智谱视频，仅留 图片生成 的键为空
+    for k in ["YUNWU_API_KEY", "PT_IMAGE_RELAY_URL", "ZHIPU_API_KEY"]:
         clean_env.setenv(k, "x" * 8)
     assert _features(config.missing_config()) == ["图片生成"]
 

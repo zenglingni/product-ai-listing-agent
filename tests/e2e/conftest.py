@@ -46,10 +46,7 @@ CONFIG_KEYS = (
     "YUNWU_API_KEY",
     "ARK_API_KEY",
     "ZHIPU_API_KEY",
-    "COZE_TOKEN",
     "PT_IMAGE_RELAY_URL",
-    "COZE_MIHE_KEY",
-    "COZE_WORKFLOW_VIDEO_ID",
 )
 
 HEALTH_TIMEOUT = 60.0     # 冷启动到 /_stcore/health 返回 ok 的上限（秒）

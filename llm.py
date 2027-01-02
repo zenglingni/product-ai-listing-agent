@@ -82,7 +82,7 @@ def _upload_to_relay(image_bytes: bytes, filename: str = "image.png") -> str:
     """
     if not IMAGE_RELAY_URL:
         raise RuntimeError(
-            "未配置 PT_IMAGE_RELAY_URL：识图与 Coze 工作流需要先把图片上传到公网中转。"
+            "未配置 PT_IMAGE_RELAY_URL：识图需要先把图片上传到公网中转。"
             "请在项目根目录 .env 中补齐后重试（参考 .env.example）。"
         )
     image_bytes = _compress_image(image_bytes)  # 上传前压缩

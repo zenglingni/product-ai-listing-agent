@@ -2,7 +2,7 @@
 
 设计约束（docs/test-plan.md §2.1 分母 B / §2.3 L2 DoD）：
 - 每个 stage 至少一条「可渲染 + 关键控件存在 + 无 exception」，并覆盖空/满两态；
-- 只允许打桩 provider 边界（llm / image_gen / video_gen / coze*），
+- 只允许打桩 provider 边界（llm / image_gen / video_gen），
   `app.py` 自身的函数以及 `ziduan` / `listing` / `prompt*` 的逻辑必须真实执行；
 - 任何写盘都必须落到 `tmp_path`，跑完仓库工作区保持干净
   （`platform_maps/` 只读取真实字段定义，绝不改写）。

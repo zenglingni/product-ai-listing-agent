@@ -126,7 +126,7 @@ EMPTY_PRODUCT = {
         "path1":           "",
         "path2":           "",
         "merged_path":     "",
-        # 精致带货视频（coze工作流）
+        # 精致带货视频（已下线，字段保留以兼容旧存档，UI 不再读写）
         "premium_video_status": "idle",
         "premium_video_urls":   [],
         "premium_video_paths":  [],

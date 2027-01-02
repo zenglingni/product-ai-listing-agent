@@ -156,13 +156,12 @@ def test_一键生成前置检查不足时只提示不渲染按钮(make_app):
 def test_一键生成全流程跑通(make_app, build_product, sandbox, tmp_path, monkeypatch):
     """测试场景：商品信息完整，点「🚀 开始一键生成」，全部 provider 走打桩边界。
 
-    验证点：识图 → stage2 文案 → 平台表单 → 主图/详情图 → 普通+精品视频 六步串起来，
+    验证点：识图 → stage2 文案 → 平台表单 → 主图/详情图 → 普通带货视频 五步串起来，
     全程无未捕获异常，末端自动保存商品存档。
 
     预期结果：stage2 文案被回填、stage3 表单已生成、stage4 主图/详情图状态为 done、
-    stage5 两个任务号与精品视频状态已写入，products 目录新增存档。
+    stage5 两个任务号已写入，products 目录新增存档。
     """
-    import cozedaihuo
     import image_gen
     import llm
     import video_gen
@@ -186,9 +185,6 @@ def test_一键生成全流程跑通(make_app, build_product, sandbox, tmp_path,
     monkeypatch.setattr(llm, "call_llm", lambda *args, **kwargs: "第一段\n===\n第二段")
     monkeypatch.setattr(image_gen, "generate_shot_images", lambda **kwargs: [str(shot)])
     monkeypatch.setattr(video_gen, "create_video", lambda *args, **kwargs: "task-one")
-    monkeypatch.setattr(cozedaihuo, "run_video_workflow", lambda **kwargs: {
-        "video_urls": ["https://cdn.fake/p.mp4"], "video_paths": ["/tmp/p.mp4"],
-    })
 
     product = build_product(stage2={})
     product["stage1"]["sku_rows"][0]["composite"] = str(ref)
@@ -205,7 +201,6 @@ def test_一键生成全流程跑通(make_app, build_product, sandbox, tmp_path,
     assert all(i["status"] == "done" for i in state["stage4"]["sku_main_images"])
     assert state["stage4"]["detail_images"]["status"] == "done"
     assert state["stage5"]["task_id1"] == "task-one"
-    assert state["stage5"]["premium_video_status"] == "done"
     assert len(list((sandbox / "products").glob("product_*.json"))) == 1
 
 

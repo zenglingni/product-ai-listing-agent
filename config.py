@@ -14,13 +14,11 @@
 import os
 
 # 功能分组 → 必需环境变量。键的顺序即展示顺序。
-# 说明：Coze 主图/详情图工作流（COZE_WORKFLOW_ZHUTU_ID 等）当前未被应用接入，
-#       故意不纳入校验，避免对用户产生误报。
 FEATURES = {
     "AI 文案与识图": {
         "purpose": "生成标题/卖点/描述/关键词，分析实拍图",
-        # 识图不再依赖公网中转：bytes 会内联为 data URL（见 llm._to_data_url）；
-        # PT_IMAGE_RELAY_URL 仅 Coze 工作流需要，故不列入本组。
+        # 识图默认把 bytes 内联为 data URL（见 llm._to_data_url）；
+        # PT_IMAGE_RELAY_URL 只是可选的中转兜底，故不列入本组。
         "required": ["YUNWU_API_KEY"],
     },
     "图片生成": {
@@ -33,10 +31,6 @@ FEATURES = {
         "purpose": "生成两段 10 秒带货视频",
         # 智谱 CogVideoX（image_url 支持 base64 内联图）；云雾视频为备选，不配也可用
         "required": ["ZHIPU_API_KEY"],
-    },
-    "带货视频（精品/Coze）": {
-        "purpose": "生成 15 秒精品带货视频",
-        "required": ["COZE_TOKEN", "PT_IMAGE_RELAY_URL", "COZE_MIHE_KEY", "COZE_WORKFLOW_VIDEO_ID"],
     },
 }
 

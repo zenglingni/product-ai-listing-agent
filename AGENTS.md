@@ -30,9 +30,9 @@
 | 语言/运行时 | Python 3.12.12（实际环境实测）；README 声明 3.10+ |
 | UI 框架 | Streamlit（实测环境 **1.62.0**，源码 docstring 写 1.37.1，**已漂移**） |
 | 外部依赖 | `requests`、`python-dotenv`、`Pillow`（**代码在用但 `requirements.txt` 未声明**）、`ffmpeg` CLI（`app.py` 内 `subprocess` 调用） |
-| 外部服务 | yunwu.ai（文本/视觉/图像编辑/视频）、grsaiapi.com（生图任务）、api.coze.cn（工作流 SSE）、自建图片中转（`PT_IMAGE_RELAY_URL`） |
+| 外部服务 | yunwu.ai（文本/视觉/图像编辑/视频）、grsaiapi.com（生图任务）、智谱 BigModel（视频）、火山方舟 Ark（生图）、可选中转（`PT_IMAGE_RELAY_URL`） |
 | 持久化 | 本地文件系统 JSON（`output/products`、`output/listings`）+ 本地媒体文件（`output/images`、`output/videos`、`images/`） |
-| 规模 | Python 17 个文件 / 5,232 行；`app.py` 单文件 1,884 行（占 36%）；0 个测试文件 |
+| 规模 | Python 13 个文件 / 4,690 行（2027-01-02 删除 3 个 Coze 模块后）；`app.py` 单文件 1,802 行（占 38%）；8 个分层测试目录 |
 | Git 状态 | 2 个提交，工作区干净；无 CI 配置 |
 
 ### 1.1 常用命令
@@ -47,17 +47,17 @@ streamlit run app.py
 # 语法体检（当前基线：通过）
 python -m py_compile app.py
 
-# 测试（T1-1/T1-2 建立；P10 后当前基线：572 passed, 1 skipped, 11 deselected / 33s）
+# 测试（T1-1/T1-2 建立；2027-01-02 删除 Coze 功能后当前基线：532 passed, 0 skipped, 14 deselected / 86s）
 .venv/bin/python -m pytest -q
 
 # 覆盖率门禁（P10 建立，与 CI 的 step 完全一致；阈值见 §7.1 M-06 与 checklist.md）
 # 一次采集（逻辑层分母 A 行+分支 + app.py），再用两条 coverage report 分别卡 80% / 60%
 .venv/bin/python -m pytest -q --cov=ziduan --cov=listing --cov=config --cov=llm \
   --cov=image_gen --cov=video_gen --cov=prompt --cov=prompt_pdd --cov=prompt_video \
-  --cov=platform_maps.capture --cov=coze_workflow --cov=cozedaihuo \
+  --cov=platform_maps.capture \
   --cov=app --cov-branch --cov-report=
 .venv/bin/python -m coverage report \
-  --include="ziduan.py,listing.py,config.py,llm.py,image_gen.py,video_gen.py,prompt.py,prompt_pdd.py,prompt_video.py,platform_maps/capture.py,coze_workflow.py,cozedaihuo.py" \
+  --include="ziduan.py,listing.py,config.py,llm.py,image_gen.py,video_gen.py,prompt.py,prompt_pdd.py,prompt_video.py,platform_maps/capture.py" \
   --fail-under=80
 .venv/bin/python -m coverage report --include="app.py" --fail-under=60
 
@@ -104,8 +104,6 @@ cd re/my-video && npm install && npm run dev
 │   llm.py          文本/识图 + 图片中转上传 + 重试              │
 │   image_gen.py    生图（多 provider 三级降级 + 轮询 + 下载）   │
 │   video_gen.py    视频任务（提交/查询/下载）                   │
-│   coze_workflow.py Coze 通用工作流驱动（SSE 解析）             │
-│   cozedaihuo.py   Coze 视频工作流（SSE 解析重复实现）          │
 │   platform_maps/  平台表单字段定义（capture 识图录入 + mapper）│
 └──────────────────────────────────────────────────────────────┘
 ```
@@ -114,21 +112,18 @@ cd re/my-video && npm install && npm run dev
 
 | 模块 | 行数 | 职责 | 关键入口 | 备注 |
 | --- | --- | --- | --- | --- |
-| [app.py](app.py) | 1884 | 全部 UI、流程编排、状态管理 | `main()` L1582 | `render_stage1` 单函数 **363 行**；`_render_capture_new` **重复定义两次**（L732、L1014） |
+| [app.py](app.py) | 1802 | 全部 UI、流程编排、状态管理 | `main()` L1517 | `render_stage1` 单函数 **363 行**；`_render_capture_new` **重复定义两次**（L732、L1014） |
 | [ziduan.py](ziduan.py) | 353 | `EMPTY_PRODUCT` schema、SKU 矩阵、导出/恢复 | `build_sku_matrix` L190、`export_sku_rows` L242、`load_product` L298 | 唯一的结构契约来源，但**无校验、无类型注解** |
 | [llm.py](llm.py) | 252 | 文本/识图调用、JSON 解析、图片压缩与中转上传 | `_call` L108、`call_llm_json` L150、`call_llm_vision` L168 | 配置在 import 时读取（L9–L12） |
 | [image_gen.py](image_gen.py) | 310 | 生图调度：云雾 → 云雾备用 → grsai 三级降级；banana 分支 | `generate_images` L237、`generate_shot_images` L263 | **每 prompt 一条线程，无并发上限** |
 | [video_gen.py](video_gen.py) | 118 | 视频提交/查询/下载 | `create_video` L36、`poll_until_done` L62 | 轮询参数硬编码 L14–L15 |
-| [coze_workflow.py](coze_workflow.py) | 372 | Coze 工作流驱动（图片/视频） | `run_workflow` L224 | `WORKFLOWS` 在 import 时固化 L39 |
-| [cozedaihuo.py](cozedaihuo.py) | 155 | Coze 精品带货视频（与上者高度重复） | `run_video_workflow` L63 | SSE 解析、中转上传、下载逻辑**三重复制** |
 | [listing.py](listing.py) | 107 | 存档读写 | `save_product` L20、`list_products` L37 | 每次调用全量扫盘解析 JSON；存档**信息有损** |
 | [prompt.py](prompt.py) | 137 | stage2 文案 / 识图提示词 | `build_stage2_prompt` L38 | 纯字符串，无版本号 |
 | [prompt_pdd.py](prompt_pdd.py) | 350 | PDD 文案 / 表单 1:1 填写 / 主图 & 详情图提示词 | `build_pdd_form_prompt` L258、`build_xiangxitu_prompts` L188 | `build_pdd_prompt`、`PDD_ATTR_OPTIONS` 已成死代码 |
-| [prompt_video.py](prompt_video.py) | 127 | 视频脚本提示词与解析 | `parse_two_scripts` L66 | 解析失败时"对半切"兜底 |
+| [prompt_video.py](prompt_video.py) | 75 | 两段视频脚本提示词与解析 | `parse_two_scripts` L66 | 解析失败时"对半切"兜底 |
 | [platform_maps/capture.py](platform_maps/capture.py) | 136 | 表单截图 → 字段定义 JSON 落盘 | `capture_fields_from_image` L67 | 直接写仓库内文件 |
 | [platform_maps/mapper.py](platform_maps/mapper.py) | 252 | 字段映射为平台上架结构 | `build_platform_output` L92 | **全仓库无任何引用（死代码）**；`_resolve` 的 `sku_rows[]` 分支为残缺实现（L48–L53 提前 return） |
 | xj.py / grok.py / yunwugpt2.py | 217/182/49 | 独立 Streamlit 试验脚本（生图/视频试验台） | 各自模块顶层直接渲染 | 与主应用无引用关系，**开发残留** |
-| coze_zhutu.py | 231 | 旧版 Coze 测试脚本 | `run_workflow` L125 | 已被 `coze_workflow.py` 取代 |
 
 ### 2.3 主数据流（一次完整跑批）
 
@@ -139,8 +134,7 @@ stage1 人工录入(含 SKU 行 + 实拍图 bytes / 合成图路径)
   ├─ stage3 LLM: build_pdd_form_prompt(s1,s2,pdd,field_map) → filled_form（PDD 字段 1:1）
   ├─ stage4 LLM+生图: 主图 5 张/色（LLM 出提示词 → image_gen 三级降级）
   │                  详情图 12 张（提示词直接拼接，不走 LLM）
-  └─ stage5 视频: 普通带货（yunwu 视频 API，2 段 + ffmpeg 拼接）
-                 精品带货（Coze workflow SSE）
+  └─ stage5 视频: 普通带货（智谱 CogVideoX / yunwu 视频 API，2 段 + ffmpeg 拼接）
 产物落盘：output/products/*.json、output/listings/*.json、
           output/images/<workflow>/<ts>/、output/videos/、images/
 ```
@@ -166,18 +160,18 @@ stage1 人工录入(含 SKU 行 + 实拍图 bytes / 合成图路径)
 | P0-1 | **Streamlit 已移除 `use_column_width` 参数**，但仍被调用 3 次；实测 `st.image` 签名仅含 `width` / `use_container_width` | [app.py L1184](app.py#L1184)、[app.py L1258](app.py#L1258)、[app.py L1429](app.py#L1429)；`inspect.signature(st.image)` 于 1.62.0 实测无该参数 | 进入 stage4 详情图展示、stage5 选图时报 `TypeError`，页面不可用；`try/except` 会掩盖为"图 N"占位，用户看不到图 |
 | P0-2 | **依赖未声明/未锁定**：`Pillow` 被 `_compress_image` 使用却不在 requirements；三项依赖无版本约束；源码声明 Streamlit 1.37.1 与实装 1.62.0 不一致 | [requirements.txt](requirements.txt)、[llm.py L30-L50](llm.py#L30-L50)、[app.py L4](app.py#L4) | 任何新机器 `pip install -r requirements.txt` 后行为不可复现；P0-1 正是该漂移的直接后果 |
 | P0-3 | **`export_sku_rows` 可能抛异常导致保存整体失败**：`int(row["stock"])` 对 `"9999.0"`/空格/非数字直接 `ValueError`；`row["color"]` 对旧存档缺键直接 `KeyError` | [ziduan.py L246-L252](ziduan.py#L246-L252)、调用点 [listing.py L29](listing.py#L29) | 用户点"保存"报错且无法定位；`save_product` 失败还会拖垮一键流程末端 |
-| P0-4 | **缺失配置无 fail-fast**：`IMAGE_RELAY_URL` 为空时 `requests.post("")` 抛 `MissingSchema`，错误文本对用户无意义；`WORKFLOWS` 的 `workflow_id` 为空时运行到深处才报 HTTP 错误 | [llm.py L56-L75](llm.py#L56-L75)、[coze_workflow.py L39-L73](coze_workflow.py#L39-L73)、[cozedaihuo.py L19-L30](cozedaihuo.py#L19-L30) | 误配置只能靠"跑到一半失败"暴露，且错误不可读 |
+| P0-4 | **缺失配置无 fail-fast**：`IMAGE_RELAY_URL` 为空时 `requests.post("")` 抛 `MissingSchema`，错误文本对用户无意义；工作流 `workflow_id` 为空时运行到深处才报 HTTP 错误 | [llm.py L56-L75](llm.py#L56-L75)（原 `coze_workflow.py` / `cozedaihuo.py` 同类证据已于 2027-01-02 随模块删除） | 已关闭：`llm._upload_to_relay` 空地址改为可读 `RuntimeError`；工作流侧问题随 Coze 模块删除消失 |
 
 ### 3.2 P1（可用性 / 可维护性）
 
 | ID | 问题 | 证据 | 影响 |
 | --- | --- | --- | --- |
 | P1-1 | `app.py` 单体化：1,884 行 / 27 函数，`render_stage1` 363 行、`render_stage4` 约 210 行、一键流程约 200 行 | [app.py L70-L433](app.py#L70-L433)、[app.py L1086-L1297](app.py#L1086-L1297)、[app.py L1653-L1853](app.py#L1653-L1853) | 无法单测、无法并行开发、合并冲突高发 |
-| P1-2 | **重复实现**：中转上传 4 份、Coze SSE 解析 2 份、Coze 视频流程 2 份 | [llm.py L56-L83](llm.py#L56-L83)、[image_gen.py L28-L48](image_gen.py#L28-L48)、[coze_workflow.py L87-L102](coze_workflow.py#L87-L102)、[cozedaihuo.py L19-L30](cozedaihuo.py#L19-L30)；SSE：[coze_workflow.py L160-L217](coze_workflow.py#L160-L217) vs [cozedaihuo.py L104-L124](cozedaihuo.py#L104-L124) | 改一处漏三处；超时不一致（60s / 300s / **3000s**） |
-| P1-3 | **配置在 import 时固化**（`os.getenv` 于模块顶层执行，共 38 处），测试无法注入、运行期不可切换 | [llm.py L9-L12](llm.py#L9-L12)、[image_gen.py L10-L17](image_gen.py#L10-L17)、[video_gen.py L9-L16](video_gen.py#L9-L16)、[coze_workflow.py L32-L73](coze_workflow.py#L32-L73) | 无依赖注入点，任何 provider 相关逻辑不可测 |
+| P1-2 | **重复实现**：中转上传 3 份（原 4 份）；SSE 解析 / Coze 视频流程 **2 / 2 份已随模块删除归零** | [llm.py L56-L83](llm.py#L56-L83)、[image_gen.py L28-L48](image_gen.py#L28-L48)（原 coze 两份的 SSE/上传/下载复制证据已于 2027-01-02 随模块删除） | 剩余单份实现无需再收敛；跨实现超时不一致风险消除 |
+| P1-3 | **配置在 import 时固化**（`os.getenv` 于模块顶层执行），测试无法注入、运行期不可切换 | [llm.py L9-L12](llm.py#L9-L12)、[image_gen.py L10-L17](image_gen.py#L10-L17)、[video_gen.py L9-L16](video_gen.py#L9-L16) | 无依赖注入点，任何 provider 相关逻辑不可测（Coze 两份已随模块删除） |
 | P1-4 | **长任务内联阻塞 Streamlit 脚本线程**：视频轮询最长 `120 × 5s = 600s` 独占会话；一键流程把 6 个步骤串在单次 rerun 内 | [app.py L1485-L1539](app.py#L1485-L1539)、[video_gen.py L14-L15](video_gen.py#L14-L15)、[app.py L1681-L1853](app.py#L1681-L1853) | 会话不可交互、刷新即丢进度，无法取消/续跑 |
-| P1-5 | **从工作线程写 `st.session_state`**（普通视频/精品视频两线程直接改 `s5`） | [app.py L1817-L1846](app.py#L1817-L1846) | Streamlit 未保证跨线程状态安全，存在丢更新/竞态 |
-| P1-6 | **异常处理形同虚设**：全仓库 72 个 `except` handler 中 53 个捕获 `Exception`，其中 **9 个是纯 `pass`**（静默吞掉）；用 `print` 当日志（59 处） | AST 统计；纯 `pass` 站点：[app.py L126](app.py#L126)、[L308](app.py#L308)、[L348](app.py#L348)、[L653](app.py#L653)、[listing.py L48](listing.py#L48)、[L100](listing.py#L100)、[coze_workflow.py L131](coze_workflow.py#L131)、[cozedaihuo.py L48](cozedaihuo.py#L48)、[coze_zhutu.py L110](coze_zhutu.py#L110) | 线上无 trace、故障无法定位；P0-1 正是被 `try/except` 吞成"图 N"占位 |
+| P1-5 | ~~**从工作线程写 `st.session_state`**（普通视频/精品视频两线程直接改 `s5`）~~ **部分消除（2027-01-02）**：精品视频线程随 Coze 删除；一键流程的普通视频改为同线程内顺序调用，唯一剩余线程为识图 30s 超时探针（只写局部 dict） | [app.py L1648-L1656](app.py#L1648-L1656) | 已关闭：不再有跨线程写 `session_state` |
+| P1-6 | **异常处理形同虚设**：全仓库 72 个 `except` handler 中 53 个捕获 `Exception`，其中 **6 个是纯 `pass`**（静默吞掉，2027-01-02 复测；原 9 个）；用 `print` 当日志（36 处，复测） | AST 统计；纯 `pass` 站点：[app.py L126](app.py#L126)、[L308](app.py#L308)、[L348](app.py#L348)、[L653](app.py#L653)、[listing.py L48](listing.py#L48)、[L100](listing.py#L100) | 线上无 trace、故障无法定位；P0-1 正是被 `try/except` 吞成"图 N"占位 |
 | P1-7 | **JSON 解析脆弱**：仅剥离以 ``` 开头的行，模型多输出一句解释即失败；无 schema 校验、无修复重试 | [llm.py L157-L165](llm.py#L157-L165)、[llm.py L211-L229](llm.py#L211-L229) | 文案/表单阶段随机失败，用户只看到"解析失败" |
 | P1-8 | **识图调用无重试**（与文本调用策略不一致，且注释表明是有意为之但无降级） | [llm.py L193-L208](llm.py#L193-L208) | 网络抖动即整步失败 |
 | P1-9 | **失败原因丢失**：`_poll` 超时/失败统一返回 `None`，上层只剩"生成失败" | [image_gen.py L73-L89](image_gen.py#L73-L89) | 无法区分限流、内容审核、服务故障 |
@@ -189,11 +183,11 @@ stage1 人工录入(含 SKU 行 + 实拍图 bytes / 合成图路径)
 
 | ID | 问题 | 证据 |
 | --- | --- | --- |
-| P2-1 | 死代码：`platform_maps/mapper.py` 全仓库无引用；`xj.py`、`grok.py`、`yunwugpt2.py`、`coze_zhutu.py` 为孤立脚本；`build_pdd_prompt`/`PDD_ATTR_OPTIONS`/`PDD_OUTPUT_FIELDS`/`WORKFLOWS`/`WORKFLOW_LABELS`/`run_workflow`/`GPTIMAGE2_MODELS`/`BANANA_MODELS` 被 import 但从未使用（8 个） | [app.py L14-L25](app.py#L14-L25) |
+| P2-1 | 死代码：`platform_maps/mapper.py` 全仓库无引用；`xj.py`、`grok.py`、`yunwugpt2.py` 为孤立脚本（`coze_zhutu.py` 已于 2027-01-02 删除）；`build_pdd_prompt`/`PDD_ATTR_OPTIONS`/`PDD_OUTPUT_FIELDS`/`GPTIMAGE2_MODELS`/`BANANA_MODELS` 被 import 但从未使用（5 个，原 8 个） | [app.py L14-L24](app.py#L14-L24) |
 | P2-2 | `_render_capture_new` 在 `app.py` 中定义两次（后者覆盖前者） | [app.py L732-L755](app.py#L732-L755)、[app.py L1014-L1037](app.py#L1014-L1037) |
 | P2-3 | `image_gen._worker` 的 banana 循环 `for image_size in ["2K","2K"]`（重复值，降级意图丢失） | [image_gen.py L199-L208](image_gen.py#L199-L208) |
 | P2-4 | 引擎命名三套并存：`ENGINE_OPTIONS=["sora","banana"]`、`_init_stage4_sku` 默认 `"sora"`、一键流程默认 `"gptimage2"` | [app.py L1046](app.py#L1046)、[app.py L1061](app.py#L1061)、[app.py L1763](app.py#L1763) |
-| P2-5 | Windows 绝对路径硬编码（`D:\download\...`）残留在 4 个文件的测试入口 | [llm.py L237](llm.py#L237)、[coze_workflow.py L34](coze_workflow.py#L34)、[cozedaihuo.py L143](cozedaihuo.py#L143)、[coze_zhutu.py L18](coze_zhutu.py#L18) |
+| P2-5 | Windows 绝对路径硬编码（`D:\download\...`）残留在 1 个文件的测试入口（原 4 个，3 个 Coze 文件已删除） | [llm.py L237](llm.py#L237) |
 | P2-6 | import 期副作用：创建目录（`os.makedirs`/`mkdir`） | [image_gen.py L17](image_gen.py#L17)、[listing.py L12-L15](listing.py#L12-L15) |
 | P2-7 | 文件编码不一致：6 个文件带 UTF-8 BOM，11 个不带（会导致 `ast.parse(字符串)` 失败、工具链噪声） | `llm.py`/`image_gen.py`/`video_gen.py`/`xj.py`/`grok.py`/`yunwugpt2.py` |
 | P2-8 | 部分文件末尾重复粘贴了首行注释（文档头工具产物） | [ziduan.py L353](ziduan.py#L353)、[mapper.py L252](platform_maps/mapper.py#L252)、[capture.py L136](platform_maps/capture.py#L136) 等 |
@@ -204,7 +198,7 @@ stage1 人工录入(含 SKU 行 + 实拍图 bytes / 合成图路径)
 
 | ID | 问题 | 证据 |
 | --- | --- | --- |
-| P3-1 | 商品实拍图**无条件**上传第三方中转服务（ngrok 风格）换取公网 URL，无开关、无大小上限校验、无用户告知 | [llm.py L56-L83](llm.py#L56-L83)、[coze_workflow.py L87-L102](coze_workflow.py#L87-L102) |
+| P3-1 | 商品实拍图**无条件**上传第三方中转服务（ngrok 风格）换取公网 URL，无开关、无大小上限校验、无用户告知 | [llm.py L56-L83](llm.py#L56-L83)（仅在配置了 `PT_IMAGE_RELAY_URL` 时触发；未配置则走 data URL 内联） |
 | P3-2 | 上传图 bytes 全量驻留 `session_state`，无压缩、无上限（`_compress_image` 只作用于"上传后"环节） | [app.py L266-L279](app.py#L266-L279)、[llm.py L24-L53](llm.py#L24-L53) |
 | P3-3 | `platform_maps/capture.py` 直接向仓库目录写入 AI 生成的 JSON，无 schema 校验、无人工确认 | [capture.py L92-L97](platform_maps/capture.py#L92-L97) |
 
@@ -285,13 +279,13 @@ PY
 
 ### 阶段 2：分层解耦与去重（不改 UI 行为）
 
-- **目标**：把 `app.py` 从 1,884 行降到可维护规模；消灭重复实现与死代码。
+- **目标**：把 `app.py` 从 1,802 行降到可维护规模；消灭重复实现与死代码。
 - **原子任务**
-  1. `T2-1` 抽出 `services/` 层：`relay.py`（唯一上传实现，统一超时/重试/压缩）、`coze.py`（唯一 SSE 解析 + 工作流驱动，吸收 `cozedaihuo`）、`providers/`（yunwu / grsai / coze 客户端，构造参数注入，不再 import 期读 env）。
+  1. `T2-1` 抽出 `services/` 层：`relay.py`（唯一上传实现，统一超时/重试/压缩）、`providers/`（yunwu / grsai / 智谱 / Ark 客户端，构造参数注入，不再 import 期读 env）。~~`coze.py`~~ 一项随 Coze 模块删除（2027-01-02）。
   2. `T2-2` 抽出 `ui/` 层：`stage1.py`…`stage5.py`，每个函数 ≤ 120 行；`render_stage1` 拆为 `render_category/render_basic/render_sku_axis/render_sku_rows`。
-  3. `T2-3` 删除 `_render_capture_new` 重复定义；删除 8 个未使用 import；把 `mapper.py`、`xj.py`、`grok.py`、`yunwugpt2.py`、`coze_zhutu.py` 移入 `legacy/`（**不删除**，需人确认后另行处理）。
+  3. `T2-3` 删除 `_render_capture_new` 重复定义；删除未使用 import；把 `mapper.py`、`xj.py`、`grok.py`、`yunwugpt2.py` 移入 `legacy/`（**不删除**，需人确认后另行处理）。`coze_zhutu.py` 已于 2027-01-02 随 Coze 功能直接删除。
   4. `T2-4` `ziduan.py` 增加 `SCHEMA_VERSION` 与迁移钩子；`stage3` 的 `pdd` 键泛化为 `stage3.platforms[platform_key]`（**必须带旧存档兼容迁移 + 测试**）。
-  5. `T2-5` 统一日志：`logging` 替换 59 处 `print`；把 53 处 `except Exception` 与 9 处纯 `pass` 收敛为"记录 + 类型化异常 + 明确用户提示"，禁止静默吞异常。
+  5. `T2-5` 统一日志：`logging` 替换 36 处 `print`；把 53 处 `except Exception` 与 6 处纯 `pass` 收敛为"记录 + 类型化异常 + 明确用户提示"，禁止静默吞异常。
 - **验收**：`app.py` ≤ 200 行（仅入口与路由）；单文件 ≤ 400 行；单函数 ≤ 120 行；重复实现 0；未使用 import 0；纯 `pass` 的 except handler = 0；全部既有测试仍绿。
 - **退出条件**：`app.py` 只剩 `main()` + 阶段路由；新旧存档双向可读（含迁移测试）。
 
@@ -336,7 +330,7 @@ PY
 | 角色 | 代号 | 职责 | 关键决策权 |
 | --- | --- | --- | --- |
 | 架构 / SDD 负责人 | **ARCH** | 维护本文档与 `spec/design/tasks/checklist`；把关分层与接口契约；阶段准入评审 | 架构变更、阶段准入门禁（A） |
-| 平台集成工程师 | **INT** | `services/providers/*`、Coze/yunwu/grsai 客户端、重试与降级策略 | provider 降级顺序（R） |
+| 平台集成工程师 | **INT** | `services/providers/*`、yunwu / grsai / 智谱 / Ark 客户端、重试与降级策略 | provider 降级顺序（R） |
 | Streamlit 交互工程师 | **UI** | `ui/stage*.py`、状态模型、控件性能 | 交互形态（R） |
 | Prompt / 内容质量 | **PROMPT** | `prompts/`、提示词版本、评测集、产出质量 | 提示词版本发布（R） |
 | 测试开发 | **QA** | 测试策略、特征测试、CI 门禁、缺陷闭环 | 质量门禁标准（A） |
@@ -373,13 +367,13 @@ PY
 
 | ID | 指标 | 定义 | 采集方式 | 当前基线 | 目标 | 责任 |
 | --- | --- | --- | --- | --- | --- | --- |
-| M-01 | 主文件规模 | `app.py` 行数 | `wc -l` | **1,884** | ≤ 200（阶段 2 后） | UI |
+| M-01 | 主文件规模 | `app.py` 行数 | `wc -l` | **1,802** | ≤ 200（阶段 2 后） | UI |
 | M-02 | 单函数长度 | 最长函数行数 | AST 统计 | **363**（`render_stage1`） | ≤ 120 | UI |
-| M-03 | 单文件规模 | 最大模块行数 | AST 统计 | 1,884 | ≤ 400 | ARCH |
-| M-04 | 重复实现 | 中转上传 / SSE 解析 / 视频工作流 份数 | 人工盘点 | **4 / 2 / 2** | 1 / 1 / 1 | INT |
-| M-05 | 代码卫生 | 未使用 import 数 / 纯 `pass` except 数 / `print` 数 | `ruff` + AST 脚本 | **13 / 9 / 59**（T1-3 实测：ruff 最小规则集存量 131 条已按文件冻结；F401 13 条中含 app.py 8 个未使用导入） | 0 / 0 / 0 | QA |
-| M-06 | 测试覆盖 | 分母 A（逻辑层，12 个模块）行+分支覆盖；`app.py` 单独计分 | `pytest --cov`（CI 门禁） | **分母 A 98%**（1087/1110 行，23 行未覆盖）/ **`app.py` 92%**（1293 行，106 未覆盖） | 分母 A ≥ 80%，`app.py` ≥ 60% | QA |
-| M-07 | 测试数量 | `pytest --collect-only` 计数 | CI | **590**（默认路径 576 passed + perf 11 + e2e 3；演进 158→221→322→429→499→550→590） | ≥ 40 | QA |
+| M-03 | 单文件规模 | 最大模块行数 | AST 统计 | 1,802 | ≤ 400 | ARCH |
+| M-04 | 重复实现 | 中转上传 / SSE 解析 / 视频工作流 份数 | 人工盘点 | **2 / 0 / 0**（Coze 两份已删，原 4 / 2 / 2） | 1 / 1 / 1 | INT |
+| M-05 | 代码卫生 | 未使用 import 数 / 纯 `pass` except 数 / `print` 数 | `ruff` + AST 脚本 | **9 / 6 / 36**（2027-01-02 复测；原 13 / 9 / 59，Coze 删除后下降） | 0 / 0 / 0 | QA |
+| M-06 | 测试覆盖 | 分母 A（逻辑层，10 个模块）行+分支覆盖；`app.py` 单独计分 | `pytest --cov`（CI 门禁） | **分母 A 99%**（890 stmts / 2 miss + 266 branch / 2 partial）/ **`app.py` 89%**（1210 stmts / 110 未覆盖，分支 442/60 partial） | 分母 A ≥ 80%，`app.py` ≥ 60% | QA |
+| M-07 | 测试数量 | `pytest --collect-only` 计数 | CI | **546**（默认路径 532 passed + perf 11 + e2e 3；2027-01-02 删除 Coze 44 条，原 590） | ≥ 40 | QA |
 | M-08 | Streamlit 兼容 | 已移除/弃用 API 调用点 | `grep` + 冒烟 | **0**（阶段 0 已修 3 处） | 0 | UI |
 | M-09 | 生图并发 | 单次生成最大并发线程 | 代码审计 + 运行时打点 | **无上限**（12 张 = 12 线程） | 可配置，默认 3–5 | PERF |
 | M-10 | UI 阻塞 | 单次交互脚本阻塞时长 | Streamlit rerun 计时 | 视频阶段最长 **≈600s**（理论值，`120×5s`） | 长任务 0 阻塞，全部后台化 | PERF |
@@ -389,7 +383,7 @@ PY
 | M-14 | 可定位性 | 失败任务能否凭 `job_id` 还原调用链 | 抽检 | **否**（仅 print） | 是 | PERF |
 | M-15 | 配置健壮性 | 缺 env 时的暴露时机 | 手工演练 | **启动即提示**（阶段 0 已实现非阻断提示 + 可读报错） | 启动即 fail-fast + 可读提示 | INT |
 | M-16 | 更新可复现 | 干净环境安装后一次启动成功 | CI / 手工 | **已验证**（干净 `.venv` + lock 安装 → 测试/渲染/启动全通过） | 是 | QA |
-| M-17 | 测试分层 | 八层目录各自用例数（C-7 统计口径：单元 = `unit`+`contract`，集成 = `integration`+`data_consistency`，组件/E2E = `component`+`e2e`） | `pytest --collect-only` 逐目录计数 | **单元 163 / 组件 74 / 集成 162 / 契约 101 / E2E 3 / 数据一致性 52 / 性能 11 / 安全 24**；按 C-7 口径 **264 : 214 : 77** | 每层独立目录、不混放；C-7 配比仍差 6 : 3 : 1 | QA |
+| M-17 | 测试分层 | 八层目录各自用例数（C-7 统计口径：单元 = `unit`+`contract`，集成 = `integration`+`data_consistency`，组件/E2E = `component`+`e2e`） | `pytest --collect-only` 逐目录计数 | **单元 155 / 组件 70 / 集成 130 / 契约 101 / E2E 3 / 数据一致性 52 / 性能 11 / 安全 24**；按 C-7 口径 **256 : 182 : 73**（2027-01-02 删除 Coze 44 条后复测） | 每层独立目录、不混放；C-7 配比仍差 6 : 3 : 1 | QA |
 
 > `待采集` 表示当前无真实凭证与网络条件完成运行期测量（见 §8.2），**不得用估算值填入基线**。
 
@@ -440,9 +434,9 @@ PY
 
 ### 8.2 本次分析的边界（未验证项，如实声明）
 
-- **未做**端到端运行验证：仓库未配置真实 AI 服务凭证（`.env` 不含密钥），无法执行实际 LLM/生图/Coze 调用；因此所有时延、失败率、token 成本类指标标注为"待采集"。
+- **未做**端到端运行验证：仓库未配置真实 AI 服务凭证（`.env` 不含密钥），无法执行实际 LLM/生图/视频调用；因此所有时延、失败率、token 成本类指标标注为"待采集"。
 - **已执行**的验证：`python -m py_compile app.py` 通过；`inspect.signature(st.image / st.dataframe / st.button)` 实测（确认 `use_column_width` 不存在、`use_container_width` 仅弃用未移除）；全仓库 AST 行数/函数长度/重复定义统计；PyPI 包版本实测（streamlit 1.62.0、pillow 11.3.0、Python 3.12.12）。
-- **未验证**：Coze 工作流的 `save_log`/`is_async` 参数语义、各 provider 的限额与并发上限、Remotion 模板可用性、Streamlit 1.62 下是否还有其他已移除 API（需阶段 0 冒烟确认）。
+- **未验证**：各 provider 的限额与并发上限、Remotion 模板可用性、Streamlit 1.62 下是否还有其他已移除 API（需阶段 0 冒烟确认）。（原"Coze 工作流 `save_log`/`is_async` 参数语义"一项已随模块删除而失效）
 
 ### 8.3 回滚策略
 
@@ -465,8 +459,7 @@ PY
 | yunwu 视频 | `YUNWU_API_KEY` `YUNWU_BASE_URL` `YUNWU_VIDEO_MODEL` | 视频任务（未配智谱 key 时使用） | 轮询 5s × 120 |
 | 火山方舟 Ark 生图 | `ARK_API_KEY` `ARK_IMAGE_BASE_URL` `ARK_IMAGE_MODEL` `ARK_IMAGE_SIZE` | **主**生图 provider（OpenAI 兼容 `POST {base}/images/generations`） | 2027-01-01 接入，`image_gen._call_ark`；参考图走 `image` 字段（形态未验证） |
 | grsai 生图 | `GRSAI_API_KEY` `GRSAI_BASE_URL` | 降级链兜底 | 任务制 + 轮询；key 为空时自动跳过 |
-| Coze 工作流 | `COZE_TOKEN` `COZE_MIHE_KEY` `COZE_WORKFLOW_*_ID` | 主图/详情图/视频工作流 | SSE `stream_run` |
-| 图片中转 | `PT_IMAGE_RELAY_URL` `PT_IMAGE_RELAY_BASE_URL` | 换取公网 URL | 见 P3-1 |
+| 图片中转 | `PT_IMAGE_RELAY_URL` `PT_IMAGE_RELAY_BASE_URL` | 可选：换取公网 URL（未配置时识图/生图走 data URL 内联） | 见 P3-1 |
 | ffmpeg | 系统 PATH | 两段视频拼接 | [app.py L1525-L1531](app.py#L1525-L1531)，无探测与友好报错 |
 
 ### 9.2 技术债看板（滚动更新）
@@ -506,6 +499,8 @@ PY
 | 2027-01-02 | **测试基线 P10（收口）完成**：覆盖率门禁进 CI（单 step 完成 `pytest --cov=… --cov=app --cov-branch --cov-report=` → `coverage report --include=<分母A> --fail-under=80` → `--include=app.py --fail-under=60`，阈值取计划目标而非实测值）；实测 **分母 A 98%**（1110 stmts / 23 miss / 360 branch / 3 partial）、**`app.py` 92% 行**（带分支 90%）；用例 **586**（默认 572 passed / perf 11 / e2e 3）、默认路径 **33.02s**、**10 连跑 0 失败**、死代理下仍 572 passed（离线）；产出根目录 `checklist.md`，AGENTS §7.1 的 M-06/M-07 已改实测值并新增 M-17 分层用例数。**未达标 2 项未下调阈值**：C-7 分层配比（口径统一为 单元=unit+contract、集成=integration+data_consistency、组件/E2E=component+e2e 后为 264 : 213 : 76 = 3.5 : 2.8 : 1，目标 6 : 3 : 1）、C-11 安全高危项（3 项已复现并固化，待 T5-3 修复）。**CI 首跑已验证通过**：run [53246140601](https://github.com/zenglingni/product-ai-listing-agent/actions/runs/53246140601)（commit `085fd78`），8 个步骤全 success，job 耗时 ≈98s | QA/ARCH | 已完成 |
 
 | 2027-01-02 | **存档读取器容错（"点一下就用不了"级缺陷）已修复**：实测存档放一份能被列出但结构残缺的 JSON（`stage2: null`、`sku_rows: null`），阶段一「📂 加载」（**无 try/except** 的 UI 路径）后下一次渲染抛 `KeyError: 'category'` → 整页堆栈、五阶段全不可用；同源还有 `load_product_base({"stage1": null})` → `AttributeError`、`load_product('{"stage1": null}')` → `TypeError`（app 只捕获 `ValueError`）。**修复**：`listing.load_product_base` 用 `ziduan.empty_product()` 默认结构打底再覆盖、null→空 dict、sku_rows 非列表→[]、行非 dict 丢弃、补 pop `_sku_image_count`、顶层非对象抛可读 `ValueError`；`ziduan.load_product` 的 `merge` 把 `null` 视为"未填写"并校验顶层类型。**验证**：`pytest -q` 574→**576 passed**（3 条锁定缺陷用例翻转 + 新增 1 条 AppTest 级回归），变异验证（去掉默认值打底 → 该用例立刻以 `KeyError: 'category'` 失败，还原后全绿），AppTest 手工复验 `exceptions: []`、`category: ''`，`ruff`/`mypy` 绿。**仍保留 5 项 P6 数据缺陷**（空 SKU key、`sku_code` 重复、库存类型漂移、`price` 不归一化、重复保存不幂等），均不阻断使用 | QA/ARCH | 已完成 |
+
+| 2027-01-02 | **Coze 工作流功能整体下线（用户需求：删除该功能与代码、不影响其他功能、整条流程仍可跑通）**。删除 3 个模块：`coze_workflow.py`（通用工作流驱动 + SSE 解析）、`cozedaihuo.py`（精品带货视频）、`coze_zhutu.py`（旧版死代码脚本），合计 -758 行；`app.py` 移除对应 3 个 import、阶段五「✨ 精品带货（15秒）」tab、`_render_premium_video()`（含 `premium_script` 状态机）、一键流程中的精品视频线程，**一键流程由 6 步收敛为 5 步（①识图→②文案→③表单→④主图→⑤详情图→⑥普通视频）**，普通视频改为同线程内顺序调用（顺带关闭 P1-5 的跨线程写 `session_state`）；`prompt_video.py` 删除 `VIDEO_PREMIUM_SYSTEM_PROMPT` / `build_premium_script_prompt`；`config.py` 删除「带货视频（精品/Coze）」功能组；`llm.py` 错误文案去掉"Coze 工作流"字样；`.env.example`、`ruff.toml` per-file-ignores、`.github/workflows/ci.yml` 的 `--cov`/`--include` 同步清理。**兼容性**：`ziduan.EMPTY_PRODUCT["stage5"]` 的 `premium_*` 三个字段**保留但不读写**，旧存档仍可正常加载（`tests/contract` 契约断言不变）。**测试**：删 `tests/integration/test_coze_workflow_sse.py`（31 条）与 13 条精品/URL 提取用例，改造 `test_stage5_render`（新增"精品入口已下线"断言）、`test_main_page`（一键流程改 5 步）、`test_config`、`test_input_boundaries`（纯 pass 基线 9→6）、`test_relay_guard`、`e2e/conftest`。**验证**：`pytest -q` 576→**532 passed**（0 failed，14 deselected）、`ruff`/`mypy`/`compileall` 全绿、覆盖率门禁分母 A **99%**（890 stmts）+ `app.py` **89%** 均达标；CLI 环境无 Coze 密钥，精品链路本就不可用，故本次无功能倒退 | ARCH/QA | 已完成 |
 
 ### 9.3 接口契约变更记录
 | 日期 | 接口 | 变更 | 批准人 |

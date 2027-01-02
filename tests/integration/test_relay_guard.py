@@ -6,7 +6,6 @@
 import pytest
 import requests
 
-import cozedaihuo
 import llm
 
 
@@ -18,13 +17,6 @@ def test_llm_未配置中转地址时报可读错误(monkeypatch):
     assert "PT_IMAGE_RELAY_URL" in msg
     assert ".env" in msg
     assert not isinstance(exc.value, requests.exceptions.MissingSchema)
-
-
-def test_cozedaihuo_未配置中转地址时报可读错误(monkeypatch):
-    monkeypatch.setattr(cozedaihuo, "IMAGE_RELAY_URL", "")
-    with pytest.raises(RuntimeError) as exc:
-        cozedaihuo._upload_image(b"\x89PNG\r\n", "a.png")
-    assert "PT_IMAGE_RELAY_URL" in str(exc.value)
 
 
 def test_旧行为对照_空地址直接请求会抛MissingSchema():

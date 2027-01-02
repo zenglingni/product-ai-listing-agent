@@ -92,12 +92,9 @@ class _FakeResponse:
 # 一、上传体积边界
 # ══════════════════════════════════════════════════════════════
 
-# 纯 pass 异常处理器基线（AGENTS M-05：存量 9 处，目标 0 ⇒ 只许减不许增）。
+# 纯 pass 异常处理器基线（AGENTS M-05：存量 6 处，目标 0 ⇒ 只许减不许增）。
 PURE_PASS_BASELINE: dict[str, int] = {
     "app.py": 4,             # P1-6：静默吞掉渲染/保存错误
-    "coze_workflow.py": 1,   # P1-6
-    "coze_zhutu.py": 1,      # P2-1 死代码，T2-3 归档后应消失
-    "cozedaihuo.py": 1,      # P1-6
     "listing.py": 2,         # P1-6：list_products / list_listings 解析失败即跳过
 }
 
@@ -211,7 +208,7 @@ def test_已知缺口_实拍图无条件外传且无开关(monkeypatch):
              无任何"是否允许外传"的开关；② 全仓库不存在中转开关配置键。
     预期结果：中转被调用 1 次、模型 payload 里是中转 URL 而非 data URL；
              源码中不存在 `RELAY_ENABLED` / `PT_IMAGE_RELAY_DISABLED` 之类开关 ⇒ 缺口成立，
-             唯一"禁用"手段是清空 URL（会连带失去 Coze 工作流能力）。
+             唯一"禁用"手段是清空 URL（清空后识图回落到 data URL 内联）。
     """
     import llm
 

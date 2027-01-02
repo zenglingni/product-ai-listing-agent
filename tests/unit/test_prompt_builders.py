@@ -10,7 +10,7 @@ from prompt_pdd import (
     build_xiangxitu_prompts,
     build_zhutu_prompts_llm,
 )
-from prompt_video import build_premium_script_prompt, build_video_script_prompt, parse_two_scripts
+from prompt_video import build_video_script_prompt, parse_two_scripts
 from ziduan import empty_product
 
 
@@ -137,10 +137,6 @@ def test_视频脚本提示词包含产品名与卖点列表():
     assert "通勤手提包" in text
     assert "1. 卖点1" in text
     assert "两段" in text
-
-
-def test_精品脚本提示词要求15秒():
-    assert "15秒" in build_premium_script_prompt(_p()["stage1"], _p()["stage2"])
 
 
 def test_脚本解析按分隔符切分():
