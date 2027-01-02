@@ -292,16 +292,16 @@ def test_已修复_存档读回的整数库存被还原为字符串库存(archiv
 # 三、阶段三规格表 → 上架存档（跨操作）
 # ══════════════════════════════════════════════
 
-def test_已知缺陷_BUG5_无第二轴时规格表写入空字符串键(render_stage3, archive_dirs):
+def test_已修复_BUG5_无第二轴时规格表不写空字符串键(render_stage3, archive_dirs):
     """测试场景：商品只有一轴（颜色），进入阶段三已填态渲染规格表并保存上架数据。
 
-    验证点：**BUG-5（AGENTS §9.2）**——`_render_pdd_sku` 无论是否存在第二轴，
-             都用 `axis2` 变量（无第二轴时为 ""）做为字典键写入，于是每行规格都带
-             `"": ""` 脏键；该脏键会被 `save_listing` 原样写进上架存档，
-             平台表单多出一个无名空字段。
+    验证点（A-3 / BUG-5 修复后）：`_render_pdd_sku` 只在 `has_ax2` 为真时写第二轴键。
+             修复前无论有没有第二轴都用 `axis2`（无第二轴时为 ""）做键，于是每行规格
+             都带 `"": ""` 脏键，`save_listing` 会把脏键写进上架存档，平台表单多出
+             一个无名空字段。修复后该键既不在内存态出现，也不落盘。
 
-    预期结果：规格表行的键集合包含 ""、其值为 ""；落盘的上架存档里同样存在该脏键。
-             这是缺陷现状，修复（无第二轴时不写该键）需另开任务。
+    预期结果：行键集合恰为 {颜色, 规格编码, 单买价, 拼单价, 库存}；
+             上架存档的 sku_matrix 同样不含空字符串键。
     """
     at = render_stage3()
     assert not at.exception, at.exception[0].message
@@ -310,12 +310,12 @@ def test_已知缺陷_BUG5_无第二轴时规格表写入空字符串键(render_
     assert len(rows) == 1
     assert rows[0] == {
         "颜色": "黑色",
-        BUG5_DIRTY_KEY: "",
         "规格编码": "BAG-BLK",
         "单买价": "89.00",
         "拼单价": "88.0",
         "库存": "12",
-    }, "BUG-5：无第二轴时规格行仍被写入空字符串键"
+    }, "BUG-5 未修复：无第二轴时规格行仍带空字符串键"
+    assert BUG5_DIRTY_KEY not in rows[0]
 
     for button in at.button:
         if button.label == "💾 保存上架数据":
@@ -328,8 +328,8 @@ def test_已知缺陷_BUG5_无第二轴时规格表写入空字符串键(render_
     assert not at.exception, at.exception[0].message
     _, listings_dir = archive_dirs
     saved = json.loads(next(listings_dir.glob("*.json")).read_text(encoding="utf-8"))
-    assert BUG5_DIRTY_KEY in saved["sku_matrix"][0], \
-        "缺陷影响面：空字符串键随 filled_form 一起落进上架存档"
+    assert BUG5_DIRTY_KEY not in saved["sku_matrix"][0], \
+        "脏键不得随 filled_form 落进上架存档"
 
 
 def test_有第二轴时规格表不含空字符串键(render_stage3):

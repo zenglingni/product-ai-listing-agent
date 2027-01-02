@@ -977,17 +977,23 @@ def _render_pdd_sku(s1: dict, pdd: dict):
 
     # 初始化或重建（行数变化时重建）
     if "sku_matrix" not in filled or len(filled["sku_matrix"]) != len(matrix):
-        filled["sku_matrix"] = [
-            {
-                axis1:    m["axis1"],
-                axis2:    m["axis2"],
+        # A-3（BUG-5 修复，2027-01-02）：只有真正存在第二轴时才写第二轴键。
+        # 修复前无论 has_ax2 与否都用 axis2（无第二轴时为 ""）做键，导致每行规格
+        # 都带一个 `"": ""` 脏键，save_listing 会把它原样写进上架存档，
+        # 平台表单因此多出一个无名空字段。
+        rows = []
+        for m in matrix:
+            row = {axis1: m["axis1"]}
+            if has_ax2:
+                row[axis2] = m["axis2"]
+            row.update({
                 "规格编码": m["sku_code"],
-                "单买价":  m["price"],
-                "拼单价":  m["pin_price"],
-                "库存":    m["stock"],
-            }
-            for m in matrix
-        ]
+                "单买价":   m["price"],
+                "拼单价":   m["pin_price"],
+                "库存":     m["stock"],
+            })
+            rows.append(row)
+        filled["sku_matrix"] = rows
 
     st.caption(f"拼单价 = 单买价 - {s1.get('pin_price_diff','1')}元（可单独修改）")
 
