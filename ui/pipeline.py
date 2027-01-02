@@ -5,6 +5,8 @@ ui.pipeline — 应用入口编排（2027-01-02 B-8 从 app.py 搬出）
 app.py 只保留 `.env` 加载、日志配置与对本模块 main() 的调用，成为真正的入口文件。
 """
 import logging
+import os
+import threading
 
 import streamlit as st
 
@@ -141,14 +143,13 @@ def _render_onestep_panel():
     with st.expander("🚀 一键生成全流程", expanded=False):
         s1 = st.session_state.product["stage1"]
         s2 = st.session_state.product["stage2"]
-        import os as _osq
 
         # 前置检查
         checks = []
         checks.append(("产品名", bool(s1.get("name_zh"))))
         checks.append(("目标类目", bool(s1.get("target_category"))))
         has_composite = any(
-            r.get("composite") and _osq.path.exists(r["composite"])
+            r.get("composite") and os.path.exists(r["composite"])
             for r in s1.get("sku_rows", [])
         )
         has_img = has_composite or any(r.get("images") for r in s1.get("sku_rows", []))
@@ -167,168 +168,22 @@ def _render_onestep_panel():
         else:
             gen_video = st.checkbox("同时生成带货视频", value=True, key="onestep_video")
             if st.button("🚀 开始一键生成", type="primary", use_container_width=True):
-                import threading
 
                 prog   = st.progress(0)
                 status = st.empty()
                 errors = []
 
                 # ── 工具函数 ──────────────────────────────────────
-                def get_ref_img():
-                    """取第一张合成图或参考图，返回 (bytes, filename)"""
-                    for row in s1["sku_rows"]:
-                        if row.get("composite") and _osq.path.exists(row["composite"]):
-                            return open(row["composite"],"rb").read(), f"{row['color']}.jpg"
-                        elif row.get("images"):
-                            return row["images"][0], f"{row['color']}.jpg"
-                    return None, None
-
-                # ── ① 识图（带30秒超时，失败跳过）────────────────
-                status.info("① 识图分析（最多30秒，超时跳过）...")
-                if not s2.get("image_impression"):
-                    imgs, fnames = [], []
-                    for row in s1["sku_rows"]:
-                        if row.get("composite") and _osq.path.exists(row["composite"]):
-                            imgs.append(open(row["composite"],"rb").read())
-                            fnames.append(f"{row['color']}_composite.jpg")
-                        else:
-                            for j, b in enumerate(row.get("images",[])):
-                                imgs.append(b)
-                                fnames.append(f"{row['color']}_{j}.png")
-                    if imgs:
-                        imp_result = {}
-                        def _do_vision():
-                            try:
-                                imp_result["data"] = llm.call_llm_vision_json(
-                                    build_image_analysis_prompt(), imgs,
-                                    VISION_SYSTEM_PROMPT, fnames)
-                            except Exception as e:
-                                imp_result["error"] = str(e)
-                        t = threading.Thread(target=_do_vision, daemon=True)
-                        t.start()
-                        t.join(timeout=30)
-                        if "data" in imp_result:
-                            s2["image_impression"] = imp_result["data"]
-                prog.progress(12)
+                _onestep_step_vision(prog, s1, s2, status)
 
                 # ── ② 生成 stage2 ────────────────────────────────
-                status.info("② 生成产品详细字段...")
-                try:
-                    data = llm.call_llm_json(build_stage2_prompt(s1, s2.get("image_impression")), SYSTEM_PROMPT)
-                    for f in OUTPUT_FIELDS["str"]:
-                        if f in data:
-                            s2[f] = str(data[f])
-                    for f in OUTPUT_FIELDS["list"]:
-                        if f in data and isinstance(data[f], list):
-                            s2[f] = data[f]
-                    st.session_state.ai_generated = True
-                except Exception as e:
-                    errors.append(f"stage2: {e}")
-                prog.progress(25)
-
-                # ── ③ 平台表单 ───────────────────────────────────
-                status.info("③ AI 填写平台表单...")
-                s3  = st.session_state.product["stage3"]
-                cat = s1.get("target_category","")
-                if cat:
-                    try:
-                        field_map = _load_field_map_by_category("pdd", cat)
-                        if field_map:
-                            from prompt_pdd import build_pdd_form_prompt, FORM_FILL_SYSTEM_PROMPT
-                            pdd = s3["pdd"]
-                            pdd["filled_form"]    = llm.call_llm_json(
-                                build_pdd_form_prompt(s1, s2, pdd, field_map), FORM_FILL_SYSTEM_PROMPT)
-                            pdd["form_generated"] = True
-                            s3["platform"]        = "pdd"
-                            s3["pdd_category"]    = cat
-                    except Exception as e:
-                        errors.append(f"表单: {e}")
-                prog.progress(38)
+                _onestep_step_copy_form(errors, prog, s1, s2, status)
 
                 # ── ④⑤ 主图 + 详情图并发 ────────────────────────
-                status.info("④⑤ 并发生成主图 + 详情图...")
-                s4  = st.session_state.product["stage4"]
-                _init_stage4_sku(s1, s4)
-                imp = s2.get("image_impression") or {}
-                from prompt_pdd import build_zhutu_prompts_llm, ZHUTU_SYSTEM_PROMPT, build_xiangxitu_prompts
-                engine    = s4.get("engine","gptimage2")
-                model_str = "gpt-image-2" if engine == "gptimage2" else "nano-banana"
-
-                def _gen_main():
-                    for item in s4["sku_main_images"]:
-                        sku_row = next((r for r in s1["sku_rows"] if r["color"]==item["color"]),{})
-                        ref_paths = _save_ref_images(sku_row)
-                        if not ref_paths:
-                            continue
-                        try:
-                            prompts = llm.call_llm_json(
-                                build_zhutu_prompts_llm(s1, s2, imp, s4.get("wenan","")), ZHUTU_SYSTEM_PROMPT)
-                            if isinstance(prompts, dict):
-                                prompts = next(iter(prompts.values()))
-                            prompts = [str(p) for p in prompts if p]
-                            paths = image_gen.generate_shot_images(
-                                prompts=prompts, ref_chars=ref_paths, ref_scene=None,
-                                upload_server=UPLOAD_SERVER, backend=engine,
-                                model=model_str, size="1:1")
-                            item["image_paths"] = [p for p in paths if p]
-                            item["status"]      = "done"
-                        except Exception as e:
-                            item["status"] = "error"
-                            item["error"] = str(e)
-
-                first_row = next((r for r in s1["sku_rows"]
-                                  if (r.get("composite") and _osq.path.exists(r.get("composite","")))
-                                  or r.get("images")), None)
-                def _gen_detail():
-                    if not first_row:
-                        return
-                    try:
-                        prompts   = build_xiangxitu_prompts(s1, s2, imp)
-                        ref_paths = _save_ref_images(first_row)
-                        paths = image_gen.generate_shot_images(
-                            prompts=prompts, ref_chars=ref_paths, ref_scene=None,
-                            upload_server=UPLOAD_SERVER, backend=engine,
-                            model=model_str, size=s4.get("ratio","3:4"))
-                        s4["detail_images"]["image_paths"] = [p for p in paths if p]
-                        s4["detail_images"]["status"]      = "done"
-                    except Exception as e:
-                        s4["detail_images"]["status"] = "error"
-                        errors.append(f"详情图: {e}")
-
-                # 主图+详情图串行（内部已并发，避免API限流）
-                status.info("④ 生成主图...")
-                _gen_main()
-                prog.progress(58)
-                status.info("⑤ 生成详情图...")
-                _gen_detail()
-                prog.progress(70)
+                _onestep_step_images(errors, prog, s1, s2, status)
 
                 # ── ⑥ 普通带货视频 ───────────────────────────────
-                if gen_video:
-                    status.info("⑥ 生成普通带货视频...")
-                    s5 = st.session_state.product["stage5"]
-                    ref_bytes, ref_name = get_ref_img()
-
-                    def _gen_normal():
-                        if not ref_bytes:
-                            return
-                        try:
-                            raw = llm.call_llm(build_video_script_prompt(s1, s2), VIDEO_SCRIPT_SYSTEM_PROMPT)
-                            s5["script1"], s5["script2"] = parse_two_scripts(raw)
-                            s5["task_id1"]     = video_gen.create_video(s5["script1"], ref_bytes, ref_name)
-                            s5["task_id2"]     = video_gen.create_video(s5["script2"], ref_bytes, ref_name)
-                            s5["video_status"] = "running"
-                        except Exception as e:
-                            errors.append(f"普通视频: {e}")
-
-                    _gen_normal()
-                prog.progress(100)
-
-                save_product(st.session_state.product)
-                if errors:
-                    status.warning(f"完成（部分失败）：{'；'.join(errors)}")
-                else:
-                    status.success("✅ 全流程完成！点击导航栏查看各阶段结果")
+                _onestep_step_video_tail(errors, gen_video, prog, s1, s2, status)
 
 
 def _render_stage_nav(STAGES, cols, cur):
@@ -356,3 +211,173 @@ def _render_stage_nav(STAGES, cols, cur):
         render_stage4()
     elif cur == 5:
         render_stage5()
+
+
+def _onestep_step_vision(prog, s1, s2, status):
+    """一键流程①：实拍图识图（30 秒超时探针，失败不阻断后续）。"""
+    # ── ① 识图（带30秒超时，失败跳过）────────────────
+    status.info("① 识图分析（最多30秒，超时跳过）...")
+    if not s2.get("image_impression"):
+        imgs, fnames = [], []
+        for row in s1["sku_rows"]:
+            if row.get("composite") and os.path.exists(row["composite"]):
+                imgs.append(open(row["composite"],"rb").read())
+                fnames.append(f"{row['color']}_composite.jpg")
+            else:
+                for j, b in enumerate(row.get("images",[])):
+                    imgs.append(b)
+                    fnames.append(f"{row['color']}_{j}.png")
+        if imgs:
+            imp_result = {}
+            def _do_vision():
+                try:
+                    imp_result["data"] = llm.call_llm_vision_json(
+                        build_image_analysis_prompt(), imgs,
+                        VISION_SYSTEM_PROMPT, fnames)
+                except Exception as e:
+                    imp_result["error"] = str(e)
+            t = threading.Thread(target=_do_vision, daemon=True)
+            t.start()
+            t.join(timeout=30)
+            if "data" in imp_result:
+                s2["image_impression"] = imp_result["data"]
+    prog.progress(12)
+
+
+def _onestep_step_copy_form(errors, prog, s1, s2, status):
+    """一键流程②③：生成产品详细字段并让 AI 填写平台表单。"""
+    status.info("② 生成产品详细字段...")
+    try:
+        data = llm.call_llm_json(build_stage2_prompt(s1, s2.get("image_impression")), SYSTEM_PROMPT)
+        for f in OUTPUT_FIELDS["str"]:
+            if f in data:
+                s2[f] = str(data[f])
+        for f in OUTPUT_FIELDS["list"]:
+            if f in data and isinstance(data[f], list):
+                s2[f] = data[f]
+        st.session_state.ai_generated = True
+    except Exception as e:
+        errors.append(f"stage2: {e}")
+    prog.progress(25)
+
+    # ── ③ 平台表单 ───────────────────────────────────
+    status.info("③ AI 填写平台表单...")
+    s3  = st.session_state.product["stage3"]
+    cat = s1.get("target_category","")
+    if cat:
+        try:
+            field_map = _load_field_map_by_category("pdd", cat)
+            if field_map:
+                from prompt_pdd import build_pdd_form_prompt, FORM_FILL_SYSTEM_PROMPT
+                pdd = s3["pdd"]
+                pdd["filled_form"]    = llm.call_llm_json(
+                    build_pdd_form_prompt(s1, s2, pdd, field_map), FORM_FILL_SYSTEM_PROMPT)
+                pdd["form_generated"] = True
+                s3["platform"]        = "pdd"
+                s3["pdd_category"]    = cat
+        except Exception as e:
+            errors.append(f"表单: {e}")
+    prog.progress(38)
+
+
+def _onestep_step_images(errors, prog, s1, s2, status):
+    """一键流程④⑤：串行生成主图与详情图（含各自的提示词构建）。"""
+    status.info("④⑤ 并发生成主图 + 详情图...")
+    s4  = st.session_state.product["stage4"]
+    _init_stage4_sku(s1, s4)
+    imp = s2.get("image_impression") or {}
+    from prompt_pdd import build_zhutu_prompts_llm, ZHUTU_SYSTEM_PROMPT, build_xiangxitu_prompts
+    engine    = s4.get("engine","gptimage2")
+    model_str = "gpt-image-2" if engine == "gptimage2" else "nano-banana"
+
+    def _gen_main():
+        for item in s4["sku_main_images"]:
+            sku_row = next((r for r in s1["sku_rows"] if r["color"]==item["color"]),{})
+            ref_paths = _save_ref_images(sku_row)
+            if not ref_paths:
+                continue
+            try:
+                prompts = llm.call_llm_json(
+                    build_zhutu_prompts_llm(s1, s2, imp, s4.get("wenan","")), ZHUTU_SYSTEM_PROMPT)
+                if isinstance(prompts, dict):
+                    prompts = next(iter(prompts.values()))
+                prompts = [str(p) for p in prompts if p]
+                paths = image_gen.generate_shot_images(
+                    prompts=prompts, ref_chars=ref_paths, ref_scene=None,
+                    upload_server=UPLOAD_SERVER, backend=engine,
+                    model=model_str, size="1:1")
+                item["image_paths"] = [p for p in paths if p]
+                item["status"]      = "done"
+            except Exception as e:
+                item["status"] = "error"
+                item["error"] = str(e)
+
+    first_row = next((r for r in s1["sku_rows"]
+                      if (r.get("composite") and os.path.exists(r.get("composite","")))
+                      or r.get("images")), None)
+    def _gen_detail():
+        if not first_row:
+            return
+        try:
+            prompts   = build_xiangxitu_prompts(s1, s2, imp)
+            ref_paths = _save_ref_images(first_row)
+            paths = image_gen.generate_shot_images(
+                prompts=prompts, ref_chars=ref_paths, ref_scene=None,
+                upload_server=UPLOAD_SERVER, backend=engine,
+                model=model_str, size=s4.get("ratio","3:4"))
+            s4["detail_images"]["image_paths"] = [p for p in paths if p]
+            s4["detail_images"]["status"]      = "done"
+        except Exception as e:
+            s4["detail_images"]["status"] = "error"
+            errors.append(f"详情图: {e}")
+
+    # 主图+详情图串行（内部已并发，避免API限流）
+    status.info("④ 生成主图...")
+    _gen_main()
+    prog.progress(58)
+    status.info("⑤ 生成详情图...")
+    _gen_detail()
+    prog.progress(70)
+
+
+def _onestep_step_video_tail(errors, gen_video, prog, s1, s2, status):
+    """一键流程收尾：可选生成带货视频、保存存档并汇总错误。"""
+    if gen_video:
+        status.info("⑥ 生成普通带货视频...")
+        s5 = st.session_state.product["stage5"]
+        ref_bytes, ref_name = _first_ref_image(s1)
+
+        def _gen_normal():
+            if not ref_bytes:
+                return
+            try:
+                raw = llm.call_llm(build_video_script_prompt(s1, s2), VIDEO_SCRIPT_SYSTEM_PROMPT)
+                s5["script1"], s5["script2"] = parse_two_scripts(raw)
+                s5["task_id1"]     = video_gen.create_video(s5["script1"], ref_bytes, ref_name)
+                s5["task_id2"]     = video_gen.create_video(s5["script2"], ref_bytes, ref_name)
+                s5["video_status"] = "running"
+            except Exception as e:
+                errors.append(f"普通视频: {e}")
+
+        _gen_normal()
+    prog.progress(100)
+
+    save_product(st.session_state.product)
+    if errors:
+        status.warning(f"完成（部分失败）：{'；'.join(errors)}")
+    else:
+        status.success("✅ 全流程完成！点击导航栏查看各阶段结果")
+
+
+def _first_ref_image(s1: dict):
+    """取第一张合成图或参考图，返回 (bytes, filename)；都没有时返回 (None, None)。
+
+    B-11（2027-01-02）：原为一键流程里的闭包 `get_ref_img`，被拆出的两个阶段函数
+    共用后必须提升到模块级，否则调用点会找不到名字。
+    """
+    for row in s1["sku_rows"]:
+        if row.get("composite") and os.path.exists(row["composite"]):
+            return open(row["composite"], "rb").read(), f"{row['color']}.jpg"
+        elif row.get("images"):
+            return row["images"][0], f"{row['color']}.jpg"
+    return None, None

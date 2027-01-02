@@ -107,115 +107,130 @@ def _render_video_generation(new_selected, s5):
         img_bytes = new_selected[0].get("bytes")
         img_name  = new_selected[0].get("label", "ref").replace(" ", "_") + ".jpg"
 
-        if s5["video_status"] == "idle":
-            if st.button("🎬 生成两段视频", type="primary", use_container_width=True):
-                if not img_bytes:
-                    st.error("图片数据丢失")
-                else:
-                    with st.spinner("提交任务..."):
-                        try:
-                            s5["task_id1"] = video_gen.create_video(s5["script1"], img_bytes, img_name)
-                            s5["task_id2"] = video_gen.create_video(s5["script2"], img_bytes, img_name)
-                            s5["video_status"] = "running"
-                            st.rerun()
-                        except Exception as e:
-                            st.error(f"提交失败：{e}")
+        _render_video_idle(img_bytes, img_name, s5)
 
-        if s5["video_status"] == "running":
-            st.info(f"任务1：`{s5['task_id1']}`  任务2：`{s5['task_id2']}`")
-            prog_map = {"pending":10,"image_downloading":20,"video_generating":50,
-                        "video_generation_completed":70,"video_upsampling":85,
-                        "video_upsampling_completed":95,"completed":100,
-                        # 智谱（CogVideoX）用 task_status + 大写状态
-                        "PROCESSING":50,"SUCCESS":100}
-            bar1, bar2 = st.empty(), st.empty()
-            with st.spinner("视频生成中..."):
-                done1 = done2 = False
-                for _ in range(video_gen.POLL_TIMEOUT):
-                    time.sleep(video_gen.POLL_INTERVAL)
+        _render_video_running(s5)
+
+        _render_video_done(s5)
+
+
+def _render_video_idle(img_bytes, img_name, s5):
+    """视频任务尚未提交：展示提交按钮与两段提示词预览。"""
+    if s5["video_status"] == "idle":
+        if st.button("🎬 生成两段视频", type="primary", use_container_width=True):
+            if not img_bytes:
+                st.error("图片数据丢失")
+            else:
+                with st.spinner("提交任务..."):
                     try:
-                        if not done1:
-                            d1 = video_gen.query_task(s5["task_id1"])
-                            st1 = d1.get("status") or d1.get("task_status", "")
-                            bar1.progress(prog_map.get(st1,5), text=f"视频1：{st1}")
-                            if st1 in video_gen.SUCCESS_STATUSES:
-                                url1 = video_gen.extract_video_url(d1)
-                                if url1:
-                                    s5["path1"] = video_gen.download_video(url1)
-                                else:
-                                    st.warning(f"视频1 已完成但未返回地址：{str(d1)[:200]}")
-                                done1 = True
-                            elif st1 in video_gen.FINAL_STATUSES:
-                                st.warning(f"视频1 生成失败，状态：{st1}")
-                                done1 = True
-                        if not done2:
-                            d2 = video_gen.query_task(s5["task_id2"])
-                            st2 = d2.get("status") or d2.get("task_status", "")
-                            bar2.progress(prog_map.get(st2,5), text=f"视频2：{st2}")
-                            if st2 in video_gen.SUCCESS_STATUSES:
-                                url2 = video_gen.extract_video_url(d2)
-                                if url2:
-                                    s5["path2"] = video_gen.download_video(url2)
-                                else:
-                                    st.warning(f"视频2 已完成但未返回地址：{str(d2)[:200]}")
-                                done2 = True
-                            elif st2 in video_gen.FINAL_STATUSES:
-                                st.warning(f"视频2 生成失败，状态：{st2}")
-                                done2 = True
-                    except Exception as e:
-                        st.warning(f"查询异常：{e}")
-                    if done1 and done2:
-                        if s5["path1"] and s5["path2"]:
-                            from pathlib import Path as _Path
-                            merged   = str(_Path(video_gen.SAVE_DIR) / "merged_video.mp4")
-                            listfile = str(_Path(video_gen.SAVE_DIR) / "concat_list.txt")
-                            try:
-                                p1, p2 = s5["path1"], s5["path2"]
-                                lines = ["file '" + p1 + "'", "file '" + p2 + "'"]
-                                # ffmpeg concat 清单要求每条 file 指令独占一行，粘成一行会解析失败
-                                with open(listfile, "w") as lf:
-                                    lf.write("\n".join(lines) + "\n")
-
-                                subprocess.run([
-                                    "ffmpeg", "-y", "-f", "concat", "-safe", "0",
-                                    "-i", listfile,
-                                    "-vf", "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2",
-                                    "-c:v", "libx264", "-preset", "fast",
-                                    "-c:a", "aac", "-ar", "44100", merged
-                                ], check=True, capture_output=True)
-                                s5["merged_path"] = merged
-                            except Exception as e:
-                                st.warning(f"拼接失败：{e}")
-                        s5["video_status"] = "done"
+                        s5["task_id1"] = video_gen.create_video(s5["script1"], img_bytes, img_name)
+                        s5["task_id2"] = video_gen.create_video(s5["script2"], img_bytes, img_name)
+                        s5["video_status"] = "running"
                         st.rerun()
-                        break
-                else:
-                    st.warning("轮询超时")
+                    except Exception as e:
+                        st.error(f"提交失败：{e}")
 
-        if s5["video_status"] == "done":
-            c1, c2 = st.columns(2)
-            with c1:
-                st.markdown("**视频1**")
-                if s5.get("path1"):
-                    try:
-                        st.video(s5["path1"])
-                    except Exception:
-                        st.caption(s5["path1"])
-            with c2:
-                st.markdown("**视频2**")
-                if s5.get("path2"):
-                    try:
-                        st.video(s5["path2"])
-                    except Exception:
-                        st.caption(s5["path2"])
-            if s5.get("merged_path"):
-                st.markdown("**合并视频（20秒）**")
+
+def _render_video_running(s5):
+    """视频任务进行中：轮询状态、展示进度、失败重试入口。"""
+    if s5["video_status"] == "running":
+        st.info(f"任务1：`{s5['task_id1']}`  任务2：`{s5['task_id2']}`")
+        prog_map = {"pending":10,"image_downloading":20,"video_generating":50,
+                    "video_generation_completed":70,"video_upsampling":85,
+                    "video_upsampling_completed":95,"completed":100,
+                    # 智谱（CogVideoX）用 task_status + 大写状态
+                    "PROCESSING":50,"SUCCESS":100}
+        bar1, bar2 = st.empty(), st.empty()
+        with st.spinner("视频生成中..."):
+            done1 = done2 = False
+            for _ in range(video_gen.POLL_TIMEOUT):
+                time.sleep(video_gen.POLL_INTERVAL)
                 try:
-                    st.video(s5["merged_path"])
+                    if not done1:
+                        d1 = video_gen.query_task(s5["task_id1"])
+                        st1 = d1.get("status") or d1.get("task_status", "")
+                        bar1.progress(prog_map.get(st1,5), text=f"视频1：{st1}")
+                        if st1 in video_gen.SUCCESS_STATUSES:
+                            url1 = video_gen.extract_video_url(d1)
+                            if url1:
+                                s5["path1"] = video_gen.download_video(url1)
+                            else:
+                                st.warning(f"视频1 已完成但未返回地址：{str(d1)[:200]}")
+                            done1 = True
+                        elif st1 in video_gen.FINAL_STATUSES:
+                            st.warning(f"视频1 生成失败，状态：{st1}")
+                            done1 = True
+                    if not done2:
+                        d2 = video_gen.query_task(s5["task_id2"])
+                        st2 = d2.get("status") or d2.get("task_status", "")
+                        bar2.progress(prog_map.get(st2,5), text=f"视频2：{st2}")
+                        if st2 in video_gen.SUCCESS_STATUSES:
+                            url2 = video_gen.extract_video_url(d2)
+                            if url2:
+                                s5["path2"] = video_gen.download_video(url2)
+                            else:
+                                st.warning(f"视频2 已完成但未返回地址：{str(d2)[:200]}")
+                            done2 = True
+                        elif st2 in video_gen.FINAL_STATUSES:
+                            st.warning(f"视频2 生成失败，状态：{st2}")
+                            done2 = True
+                except Exception as e:
+                    st.warning(f"查询异常：{e}")
+                if done1 and done2:
+                    if s5["path1"] and s5["path2"]:
+                        from pathlib import Path as _Path
+                        merged   = str(_Path(video_gen.SAVE_DIR) / "merged_video.mp4")
+                        listfile = str(_Path(video_gen.SAVE_DIR) / "concat_list.txt")
+                        try:
+                            p1, p2 = s5["path1"], s5["path2"]
+                            lines = ["file '" + p1 + "'", "file '" + p2 + "'"]
+                            # ffmpeg concat 清单要求每条 file 指令独占一行，粘成一行会解析失败
+                            with open(listfile, "w") as lf:
+                                lf.write("\n".join(lines) + "\n")
+
+                            subprocess.run([
+                                "ffmpeg", "-y", "-f", "concat", "-safe", "0",
+                                "-i", listfile,
+                                "-vf", "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2",
+                                "-c:v", "libx264", "-preset", "fast",
+                                "-c:a", "aac", "-ar", "44100", merged
+                            ], check=True, capture_output=True)
+                            s5["merged_path"] = merged
+                        except Exception as e:
+                            st.warning(f"拼接失败：{e}")
+                    s5["video_status"] = "done"
+                    st.rerun()
+                    break
+            else:
+                st.warning("轮询超时")
+
+
+def _render_video_done(s5):
+    """视频已完成：展示成片、下载与重新生成入口。"""
+    if s5["video_status"] == "done":
+        c1, c2 = st.columns(2)
+        with c1:
+            st.markdown("**视频1**")
+            if s5.get("path1"):
+                try:
+                    st.video(s5["path1"])
                 except Exception:
-                    st.caption(s5["merged_path"])
-            if st.button("🔄 重新生成"):
-                for k in ("task_id1","task_id2","path1","path2","merged_path"):
-                    s5[k] = ""
-                s5["video_status"] = "idle"
-                st.rerun()
+                    st.caption(s5["path1"])
+        with c2:
+            st.markdown("**视频2**")
+            if s5.get("path2"):
+                try:
+                    st.video(s5["path2"])
+                except Exception:
+                    st.caption(s5["path2"])
+        if s5.get("merged_path"):
+            st.markdown("**合并视频（20秒）**")
+            try:
+                st.video(s5["merged_path"])
+            except Exception:
+                st.caption(s5["merged_path"])
+        if st.button("🔄 重新生成"):
+            for k in ("task_id1","task_id2","path1","path2","merged_path"):
+                s5[k] = ""
+            s5["video_status"] = "idle"
+            st.rerun()
