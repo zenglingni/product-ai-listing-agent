@@ -1,0 +1,536 @@
+"""product 序列化/恢复的特征测试（T1-1）：export_product 与 load_product。
+
+另含 listing.py 的存档读写用例（P2 单元层补充）：商品存档与上架存档的
+保存 / 列举 / 加载，全部通过 monkeypatch 把存档目录重定向到 tmp_path，
+不触碰仓库 output/。
+"""
+import json
+from pathlib import Path
+
+import pytest
+
+import listing
+from ziduan import EMPTY_PRODUCT, DEFAULT_STOCK, empty_product, export_product, load_product
+
+
+def _product_with_sku(**row_over):
+    p = empty_product()
+    row = {
+        "color": "黑色", "sku_image": None, "images": [b"a", b"b"],
+        "composite": "/tmp/x.jpg", "sku_code": "BAG-BLK", "price": "89", "stock": "12",
+    }
+    row.update(row_over)
+    p["stage1"]["sku_rows"] = [row]
+    p["stage1"]["name_zh"] = "测试包"
+    return p
+
+
+# ── export_product ────────────────────────────────────────────
+
+def test_导出清空图片bytes并记录张数():
+    data = json.loads(export_product(_product_with_sku()))
+    row = data["stage1"]["sku_rows"][0]
+    assert row["images"] == []
+    assert row["_image_count"] == 2
+    assert row["sku_image"] is None          # bytes 不序列化
+    assert row["_sku_image_count"] == 0      # 未上传过 SKU 图
+
+
+def test_导出已上传SKU图不再崩溃():
+    """P1-12 修复：sku_image(bytes) 必须被清空，且记录其曾经存在。"""
+    p = _product_with_sku(sku_image=b"\x89PNG")
+    data = json.loads(export_product(p))     # 修复前此处抛 TypeError
+    row = data["stage1"]["sku_rows"][0]
+    assert row["sku_image"] is None
+    assert row["_sku_image_count"] == 1
+
+
+def test_导出丢弃识图结果():
+    p = _product_with_sku()
+    p["stage2"]["image_impression"] = {"material_guess": "PU"}
+    data = json.loads(export_product(p))
+    assert "image_impression" not in data["stage2"]
+
+
+def test_导出把running状态重置为idle():
+    p = _product_with_sku()
+    p["stage4"]["sku_main_images"] = [{"color": "黑色", "status": "running", "image_paths": []}]
+    p["stage4"]["detail_images"] = {"status": "running", "image_paths": []}
+    data = json.loads(export_product(p))
+    assert data["stage4"]["sku_main_images"][0]["status"] == "idle"
+    assert data["stage4"]["detail_images"]["status"] == "idle"
+
+
+def test_导出保留error状态():
+    p = _product_with_sku()
+    p["stage4"]["detail_images"] = {"status": "error", "image_paths": [], "error": "boom"}
+    data = json.loads(export_product(p))
+    assert data["stage4"]["detail_images"]["status"] == "error"
+    assert data["stage4"]["detail_images"]["error"] == "boom"
+
+
+def test_导出不修改原product对象():
+    p = _product_with_sku()
+    export_product(p)
+    assert p["stage1"]["sku_rows"][0]["images"] == [b"a", b"b"]
+    assert "image_impression" in p["stage2"]
+
+
+# ── load_product ──────────────────────────────────────────────
+
+def test_非法JSON抛ValueError():
+    with pytest.raises(ValueError):
+        load_product("{not json}")
+
+
+def test_空对象恢复为完整默认结构():
+    p = load_product("{}")
+    assert set(p) == set(EMPTY_PRODUCT)
+    assert set(p["stage1"]) == set(EMPTY_PRODUCT["stage1"])
+    assert set(p["stage4"]) == set(EMPTY_PRODUCT["stage4"])
+
+
+def test_缺失字段用默认值补齐():
+    p = load_product(json.dumps({"stage1": {"name_zh": "只有名字"}}))
+    assert p["stage1"]["name_zh"] == "只有名字"
+    assert p["stage1"]["sku_axis1_name"] == "颜色"
+    assert p["stage2"]["title_core"] == ""
+
+
+def test_恢复后图片bytes为空且清掉张数记录():
+    raw = export_product(_product_with_sku(sku_image=b"\x89PNG"))
+    p = load_product(raw)
+    row = p["stage1"]["sku_rows"][0]
+    assert row["images"] == []
+    assert row["sku_image"] is None
+    assert "_image_count" not in row
+    assert "_sku_image_count" not in row
+
+
+def test_恢复后识图结果为空():
+    p = load_product(json.dumps({"stage2": {"image_impression": {"a": 1}, "title_core": "t"}}))
+    assert p["stage2"]["image_impression"] == {}
+    assert p["stage2"]["title_core"] == "t"
+
+
+def test_恢复后本地图片丢失则重置为idle(tmp_path):
+    p = empty_product()
+    p["stage4"]["detail_images"] = {
+        "status": "done", "image_paths": [str(tmp_path / "不存在.png")], "image_urls": ["http://x"],
+    }
+    data = load_product(json.dumps(p))
+    detail = data["stage4"]["detail_images"]
+    assert detail["status"] == "idle"
+    assert detail["image_paths"] == []
+    assert detail["image_urls"] == []
+
+
+def test_恢复后本地图片存在则保留状态(tmp_path):
+    f = tmp_path / "ok.png"
+    f.write_bytes(b"x")
+    p = empty_product()
+    p["stage4"]["detail_images"] = {"status": "done", "image_paths": [str(f)], "image_urls": []}
+    data = load_product(json.dumps(p))
+    assert data["stage4"]["detail_images"]["status"] == "done"
+    assert data["stage4"]["detail_images"]["image_paths"] == [str(f)]
+
+
+def test_恢复后sku主图图片丢失则重置(tmp_path):
+    p = empty_product()
+    p["stage4"]["sku_main_images"] = [{
+        "color": "黑色", "status": "done",
+        "image_paths": [str(tmp_path / "nope.png")], "image_urls": ["http://x"],
+    }]
+    item = load_product(json.dumps(p))["stage4"]["sku_main_images"][0]
+    assert item["status"] == "idle"
+    assert item["image_paths"] == []
+
+
+def test_导出再恢复后库存保持整数():
+    raw = export_product(_product_with_sku(stock="12"))
+    restored = load_product(raw)
+    assert restored["stage1"]["sku_rows"][0]["stock"] == "12"
+    assert DEFAULT_STOCK == 9999
+
+
+# ── export_product / load_product 的残留分支（P2 补充）──────────
+
+def test_导出只重置running状态的主图条目():
+    """测试场景：sku_main_images 中同时存在 done 与 running 两种状态。
+    验证点：循环必须遍历所有条目，但只有 running 被改写为 idle。
+    预期结果：done 保持 done，running 变 idle。
+    """
+    p = _product_with_sku()
+    p["stage4"]["sku_main_images"] = [
+        {"color": "黑色", "status": "done", "image_paths": ["/tmp/a.png"]},
+        {"color": "白色", "status": "running", "image_paths": []},
+    ]
+    data = json.loads(export_product(p))
+    assert [i["status"] for i in data["stage4"]["sku_main_images"]] == ["done", "idle"]
+    assert data["stage4"]["sku_main_images"][0]["image_paths"] == ["/tmp/a.png"]
+
+
+def test_恢复时SKU主图没有路径则保持原状态():
+    """测试场景：存档里 SKU 主图条目 image_paths 为空但状态为 done。
+    验证点：空路径列表不应被判定为"文件丢失"，不得重置状态与 url。
+    预期结果：status 仍为 done，image_urls 原样保留。
+    """
+    p = empty_product()
+    p["stage4"]["sku_main_images"] = [
+        {"color": "黑色", "status": "done", "image_paths": [], "image_urls": ["http://x/1.png"]},
+    ]
+    item = load_product(json.dumps(p))["stage4"]["sku_main_images"][0]
+    assert item["status"] == "done"
+    assert item["image_urls"] == ["http://x/1.png"]
+
+
+def test_恢复时SKU主图文件仍存在则保留状态(tmp_path):
+    """测试场景：SKU 主图 image_paths 指向的本地文件真实存在。
+    验证点：所有路径都存在时不得重置状态。
+    预期结果：status 仍为 done，image_paths 原样保留。
+    """
+    f = tmp_path / "keep.png"
+    f.write_bytes(b"x")
+    p = empty_product()
+    p["stage4"]["sku_main_images"] = [
+        {"color": "黑色", "status": "done", "image_paths": [str(f)], "image_urls": ["http://x"]},
+    ]
+    item = load_product(json.dumps(p))["stage4"]["sku_main_images"][0]
+    assert item["status"] == "done"
+    assert item["image_paths"] == [str(f)]
+
+
+# ── listing.py：商品存档 ──────────────────────────────────────
+
+@pytest.fixture
+def archive(monkeypatch, tmp_path):
+    """把 listing 的两个存档目录重定向到 tmp_path，避免写入仓库 output/。"""
+    products = tmp_path / "products"
+    listings = tmp_path / "listings"
+    products.mkdir()
+    listings.mkdir()
+    monkeypatch.setattr(listing, "PRODUCTS_DIR", products)
+    monkeypatch.setattr(listing, "LISTINGS_DIR", listings)
+    return products, listings
+
+
+def _write_json(path: Path, payload: dict | str) -> Path:
+    text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_保存商品存档写入JSON并返回路径(archive):
+    """测试场景：保存一个含单个 SKU 行的商品。
+    验证点：文件落在商品存档目录、返回路径存在、stage1/stage2 关键字段落盘、saved_at 非空。
+    预期结果：路径父目录正确，name_zh 与 saved_at 可从 JSON 读出。
+    """
+    products, _ = archive
+    path = listing.save_product(_product_with_sku())
+    assert Path(path).parent == products
+    assert Path(path).name.startswith("product_测试包_")
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    assert data["stage1"]["name_zh"] == "测试包"
+    assert data["stage2"]["title_core"] == ""
+    assert data["saved_at"]
+
+
+def test_保存商品时名称中的斜杠被替换(archive):
+    """测试场景：商品中文名含路径分隔符（"女包/手提包"）。
+    验证点：名称中的 "/" 必须被替换为 "_"，否则会写到子目录。
+    预期结果：文件名不含 "/"，含 "女包_手提包"。
+    """
+    p = _product_with_sku()
+    p["stage1"]["name_zh"] = "女包/手提包"
+    name = Path(listing.save_product(p)).name
+    assert "女包_手提包" in name
+    assert "/" not in name
+
+
+def test_保存商品缺名称时用未命名(archive):
+    """测试场景：stage1 没有 name_zh 键。
+    验证点：存档文件名必须用"未命名"兜底，不能抛 KeyError。
+    预期结果：文件名以 product_未命名_ 开头。
+    """
+    p = _product_with_sku()
+    p["stage1"].pop("name_zh")
+    assert Path(listing.save_product(p)).name.startswith("product_未命名_")
+
+
+@pytest.mark.parametrize("stock, expected", [("", 9999), ("abc", 9999), ("12.7", 12)])
+def test_保存商品时库存脏数据归一化后落盘(archive, stock, expected):
+    """测试场景：SKU 行库存为空串 / 非数字 / 小数。
+    验证点：export_sku_rows 的归一化必须在真实保存链路上生效且不抛异常。
+    预期结果：落盘库存为 expected（空与脏数据取默认 9999，小数取整数部分）。
+    """
+    path = listing.save_product(_product_with_sku(stock=stock))
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    assert data["stage1"]["sku_rows"][0]["stock"] == expected
+    assert DEFAULT_STOCK == 9999
+
+
+def test_保存商品时图片bytes不落盘且保留合成图路径(archive):
+    """测试场景：SKU 行同时有参考图 bytes 与合成图本地路径。
+    验证点：bytes 不可序列化，必须被丢弃；composite 路径必须保留。
+    预期结果：落盘行无 images 键，composite 与货号原样保留。
+    """
+    path = listing.save_product(_product_with_sku())
+    row = json.loads(Path(path).read_text(encoding="utf-8"))["stage1"]["sku_rows"][0]
+    assert "images" not in row
+    assert row["composite"] == "/tmp/x.jpg"
+    assert row["sku_code"] == "BAG-BLK"
+
+
+def test_保存商品时丢弃识图结果(archive):
+    """测试场景：stage2 已有识图结果 image_impression。
+    验证点：识图结果依赖实拍图，存档不应保存（重传后需重新识别）。
+    预期结果：落盘 stage2 无 image_impression 键，其他文案字段保留。
+    """
+    p = _product_with_sku()
+    p["stage2"]["image_impression"] = {"material_guess": "PU"}
+    p["stage2"]["title_core"] = "核心标题"
+    data = json.loads(Path(listing.save_product(p)).read_text(encoding="utf-8"))
+    assert "image_impression" not in data["stage2"]
+    assert data["stage2"]["title_core"] == "核心标题"
+
+
+def test_列出商品存档按文件名倒序返回摘要(archive):
+    """测试场景：商品存档目录有两个不同日期的存档。
+    验证点：必须按文件名倒序（最新在前）返回三元摘要。
+    预期结果：顺序为 B、A，且 name/path/saved_at 均取自 JSON。
+    """
+    products, _ = archive
+    _write_json(products / "product_a_20260101_000000.json",
+                {"saved_at": "2026-01-01", "stage1": {"name_zh": "A"}})
+    _write_json(products / "product_b_20260102_000000.json",
+                {"saved_at": "2026-01-02", "stage1": {"name_zh": "B"}})
+    rows = listing.list_products()
+    assert [r["name"] for r in rows] == ["B", "A"]
+    assert [r["saved_at"] for r in rows] == ["2026-01-02", "2026-01-01"]
+    assert rows[0]["path"].endswith("product_b_20260102_000000.json")
+
+
+def test_列出商品存档跳过损坏JSON(archive):
+    """测试场景：目录中混入一个非法 JSON 存档。
+    验证点：单个坏文件不得让整次列举失败（except 分支必须吞掉并继续）。
+    预期结果：只返回合法存档，数量为 1。
+    """
+    products, _ = archive
+    _write_json(products / "product_ok_20260101_000000.json",
+                {"saved_at": "t", "stage1": {"name_zh": "好档"}})
+    _write_json(products / "product_bad_20260101_000001.json", "{oops")
+    rows = listing.list_products()
+    assert len(rows) == 1
+    assert rows[0]["name"] == "好档"
+
+
+def test_商品存档缺名称时用文件名兜底(archive):
+    """测试场景：存档 JSON 里没有 stage1.name_zh。
+    验证点：名称回落到文件 stem，saved_at 回落到空串。
+    预期结果：name == "product_x_20260101_000000"，saved_at == ""。
+    """
+    products, _ = archive
+    _write_json(products / "product_x_20260101_000000.json", {})
+    row = listing.list_products()[0]
+    assert row["name"] == "product_x_20260101_000000"
+    assert row["saved_at"] == ""
+
+
+def test_空商品存档目录列出为空列表(archive):
+    """测试场景：商品存档目录没有任何文件。
+    验证点：列举必须返回空列表而非抛异常。
+    预期结果：[]。
+    """
+    assert listing.list_products() == []
+
+
+def test_加载商品存档补齐图片字段并清空张数记录(archive):
+    """测试场景：读取一份带 _image_count / sku_image 记录的存档。
+    验证点：bytes 无法从 JSON 恢复，必须重置为空并清掉记录字段。
+    预期结果：images=[]、sku_image=None、_image_count 键不存在。
+    """
+    products, _ = archive
+    path = _write_json(products / "product_x.json", {
+        "stage1": {"name_zh": "测试包", "sku_rows": [
+            {"color": "黑色", "sku_image": None, "_image_count": 2, "price": "89", "stock": 12},
+        ]},
+        "stage2": {"title_core": "标题"},
+    })
+    out = listing.load_product_base(str(path))
+    row = out["stage1"]["sku_rows"][0]
+    assert row["images"] == []
+    assert row["sku_image"] is None
+    assert "_image_count" not in row
+    assert row["color"] == "黑色"
+
+
+def test_加载商品存档保留stage2并补识图空值(archive):
+    """测试场景：存档 stage2 有文案但无 image_impression。
+    验证点：加载后识图结果置空（需重新识图），既有文案不得丢失。
+    预期结果：image_impression == {}，title_core 保持原值。
+    """
+    products, _ = archive
+    path = _write_json(products / "product_y.json",
+                       {"stage1": {"sku_rows": []}, "stage2": {"title_core": "保留我"}})
+    out = listing.load_product_base(str(path))
+    assert out["stage2"]["image_impression"] == {}
+    assert out["stage2"]["title_core"] == "保留我"
+
+
+def test_保存商品再加载可往返保留SKU字段(archive):
+    """测试场景：save_product 落盘后用 load_product_base 读回。
+    验证点：两个函数对 SKU 行的字段契约一致（颜色/价格/库存/货号）。
+    预期结果：字段逐一相等，库存为整数 12。
+    """
+    p = _product_with_sku()
+    out = listing.load_product_base(listing.save_product(p))
+    row = out["stage1"]["sku_rows"][0]
+    assert (row["color"], row["price"], row["stock"], row["sku_code"]) == \
+        ("黑色", "89", 12, "BAG-BLK")
+    assert out["stage1"]["name_zh"] == "测试包"
+
+
+def test_加载商品存档非法JSON抛JSONDecodeError(archive):
+    """测试场景：读取一个内容损坏的商品存档。
+    验证点：load_product_base 不做兜底吞异常，必须把解析错误抛给调用方。
+    预期结果：抛 json.JSONDecodeError。
+    """
+    products, _ = archive
+    path = _write_json(products / "product_broken.json", "{not json")
+    with pytest.raises(json.JSONDecodeError):
+        listing.load_product_base(str(path))
+
+
+# ── listing.py：上架存档 ──────────────────────────────────────
+
+def _s3(**over):
+    base = {
+        "platform": "pdd",
+        "pdd_category": "箱包皮具/女包/男包 > 女包 > 手提包",
+        "pdd": {"filled_form": {"title": "T", "sku_matrix": [{"axis1": "黑色"}]}},
+    }
+    base.update(over)
+    return base
+
+
+def test_保存上架存档按平台与类目清洗文件名(archive):
+    """测试场景：类目全名含 "/" 与 " > "。
+    验证点：文件名必须清洗为单层安全名（"/"→"_"，" > "→"_"，空格删除）。
+    预期结果：文件名形如 pdd_箱包皮具_女包_男包_女包_手提包_<ts>.json。
+    """
+    _, listings = archive
+    path = listing.save_listing(_product_with_sku(), _s3())
+    assert Path(path).parent == listings
+    assert Path(path).name.startswith("pdd_箱包皮具_女包_男包_女包_手提包_")
+
+
+def test_保存上架存档写入表单与SKU矩阵(archive):
+    """测试场景：stage3 已有人工/AI 填写的表单。
+    验证点：filled_form 与其中的 sku_matrix 必须原样落盘，category 保留未清洗原值。
+    预期结果：product_name、platform、category、filled_form、sku_matrix 逐项相等。
+    """
+    p = _product_with_sku()
+    path = listing.save_listing(p, _s3())
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    assert data["product_name"] == "测试包"
+    assert data["platform"] == "pdd"
+    assert data["category"] == "箱包皮具/女包/男包 > 女包 > 手提包"
+    assert data["filled_form"]["title"] == "T"
+    assert data["sku_matrix"] == [{"axis1": "黑色"}]
+    assert data["saved_at"]
+
+
+def test_保存上架存档缺字段时用unknown与未知类目(archive):
+    """测试场景：stage3 为空 dict（用户还没选平台/类目）。
+    验证点：platform 回落 "unknown"、文件名类目回落 "未知类目"、category 落盘为空串。
+    预期结果：文件名以 unknown_未知类目_ 开头，filled_form 与 sku_matrix 为空。
+    """
+    path = listing.save_listing(_product_with_sku(), {})
+    assert Path(path).name.startswith("unknown_未知类目_")
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    assert data["platform"] == "unknown"
+    assert data["category"] == ""
+    assert data["filled_form"] == {}
+    assert data["sku_matrix"] == []
+
+
+def test_上架存档保存再加载内容一致(archive):
+    """测试场景：save_listing 落盘后立刻 load_listing 读回。
+    验证点：两个函数的字段契约一致，读回的 JSON 与直接解析文件完全相同。
+    预期结果：load_listing 结果 == 文件 JSON 内容，且 sku_matrix 保持一致。
+    """
+    path = listing.save_listing(_product_with_sku(), _s3())
+    loaded = listing.load_listing(path)
+    assert loaded == json.loads(Path(path).read_text(encoding="utf-8"))
+    assert loaded["sku_matrix"] == [{"axis1": "黑色"}]
+
+
+def test_列出上架存档返回摘要(archive):
+    """测试场景：上架存档目录有两个不同平台的存档。
+    验证点：摘要取自 JSON 的 product_name/platform/category。
+    预期结果：返回 2 条，平台集合为 {pdd, taobao}。
+    """
+    _, listings = archive
+    _write_json(listings / "pdd_女包_20260101_000000.json",
+                {"product_name": "包A", "platform": "pdd", "category": "女包", "saved_at": "1"})
+    _write_json(listings / "taobao_男包_20260102_000000.json",
+                {"product_name": "包B", "platform": "taobao", "category": "男包", "saved_at": "2"})
+    rows = listing.list_listings()
+    assert len(rows) == 2
+    assert {r["platform"] for r in rows} == {"pdd", "taobao"}
+    assert {r["name"] for r in rows} == {"包A", "包B"}
+
+
+def test_列出上架存档按平台筛选(archive):
+    """测试场景：按平台传入 "pdd" 过滤上架存档。
+    验证点：glob 模式必须是 "pdd_*.json"，不得返回其他平台存档。
+    预期结果：只返回 1 条且 platform 为 pdd。
+    """
+    _, listings = archive
+    _write_json(listings / "pdd_女包_20260101_000000.json",
+                {"product_name": "包A", "platform": "pdd", "category": "女包"})
+    _write_json(listings / "taobao_男包_20260102_000000.json",
+                {"product_name": "包B", "platform": "taobao", "category": "男包"})
+    rows = listing.list_listings("pdd")
+    assert len(rows) == 1
+    assert rows[0]["platform"] == "pdd"
+
+
+def test_列出上架存档跳过损坏JSON(archive):
+    """测试场景：上架存档目录混入非法 JSON。
+    验证点：坏文件必须被跳过而不是让整次列举抛异常。
+    预期结果：只返回 1 条合法存档。
+    """
+    _, listings = archive
+    _write_json(listings / "pdd_ok_1.json", {"product_name": "好档", "platform": "pdd"})
+    _write_json(listings / "pdd_bad_2.json", "{oops")
+    rows = listing.list_listings()
+    assert [r["name"] for r in rows] == ["好档"]
+
+
+def test_上架存档缺字段列出时为空串(archive):
+    """测试场景：上架存档 JSON 里什么业务字段都没有。
+    验证点：所有摘要字段回落为空串，不得出现 None。
+    预期结果：name/platform/category/saved_at 均为 ""。
+    """
+    _, listings = archive
+    _write_json(listings / "pdd_empty_1.json", {})
+    row = listing.list_listings()[0]
+    assert (row["name"], row["platform"], row["category"], row["saved_at"]) == ("", "", "", "")
+
+
+def test_空上架目录列出为空列表(archive):
+    """测试场景：上架存档目录没有任何文件。
+    验证点：列举必须返回空列表而非抛异常。
+    预期结果：[]。
+    """
+    assert listing.list_listings() == []
+
+
+def test_加载不存在的上架存档抛FileNotFoundError(tmp_path):
+    """测试场景：load_listing 传入一个不存在的路径。
+    验证点：缺失文件必须显式抛错，不得静默返回空 dict。
+    预期结果：抛 FileNotFoundError。
+    """
+    with pytest.raises(FileNotFoundError):
+        listing.load_listing(str(tmp_path / "不存在.json"))

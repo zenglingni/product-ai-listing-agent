@@ -5,7 +5,7 @@
 """
 import pytest
 
-from ziduan import DEFAULT_STOCK, build_sku_matrix
+from ziduan import DEFAULT_STOCK, build_sku_matrix, make_sku_row
 
 
 def _s1(**over):
@@ -106,3 +106,79 @@ def test_缺少可选键时使用默认值():
     m = build_sku_matrix({"sku_rows": [{"color": "黑", "sku_code": "", "price": "10", "stock": ""}]})
     assert m[0]["pin_price"] == "9.0"
     assert m[0]["stock"] == str(DEFAULT_STOCK)
+
+
+def test_双轴_非法价格时拼单价回落为原值():
+    """测试场景：双轴笛卡尔积展开时单价为空串（无法解析）。
+    验证点：双轴分支的异常兜底必须与单轴一致 —— 拼单价沿用原始字符串。
+    预期结果：两条记录的 pin_price 均为 ""，条数仍按第二轴数量展开。
+    """
+    m = build_sku_matrix(_s1(
+        sku_axis2_values=["S", "M"],
+        sku_rows=[{"color": "黑", "sku_code": "BAG", "price": "", "stock": ""}],
+    ))
+    assert len(m) == 2
+    assert [r["pin_price"] for r in m] == ["", ""]
+    assert [r["axis2"] for r in m] == ["S", "M"]
+
+
+def test_库存为字符串0时保留0而不回落默认库存():
+    """测试场景：SKU 行库存显式填 "0"。
+    验证点：`or DEFAULT_STOCK` 只应拦截空串，不得把 "0" 当作空值。
+    预期结果：stock == "0"。
+    """
+    m = build_sku_matrix(_s1(sku_rows=[{"color": "黑", "sku_code": "", "price": "10", "stock": "0"}]))
+    assert m[0]["stock"] == "0"
+
+
+# ── make_sku_row ──────────────────────────────────────────────
+
+def test_新建SKU行按颜色映射生成货号():
+    """测试场景：用已知颜色"黑色"与货号前缀"BAG"新建 SKU 行。
+    验证点：货号 = 前缀-颜色代码（COLOR_MAP["黑色"]=="BLK"），其余字段为初始空值。
+    预期结果：sku_code=="BAG-BLK"，sku_image 为 None，images==[]，composite/price/stock 为空串。
+    """
+    row = make_sku_row("黑色", "BAG")
+    assert row["color"] == "黑色"
+    assert row["sku_code"] == "BAG-BLK"
+    assert row["sku_image"] is None
+    assert row["images"] == []
+    assert (row["composite"], row["price"], row["stock"]) == ("", "", "")
+    assert set(row) == {"color", "sku_image", "images", "composite", "sku_code", "price", "stock"}
+
+
+def test_新建SKU行未命中颜色映射时取前三位大写():
+    """测试场景：颜色值不在 COLOR_MAP 中（英文 "navy"）。
+    验证点：未命中映射时回落"取前三位并大写"的规则。
+    预期结果：sku_code == "BAG-NAV"。
+    """
+    assert make_sku_row("navy", "BAG")["sku_code"] == "BAG-NAV"
+
+
+def test_新建SKU行无前缀时不生成货号():
+    """测试场景：只给颜色、不给货号前缀。
+    验证点：缺前缀或颜色代码时货号必须为空，不得返回 "-BLK"。
+    预期结果：sku_code == ""。
+    """
+    assert make_sku_row("黑色")["sku_code"] == ""
+
+
+def test_新建SKU行无参数时生成空行():
+    """测试场景：不传任何参数新建 SKU 行。
+    验证点：允许空行（用户尚未填写），且不得因空值切报错。
+    预期结果：color=="" 且 sku_code==""。
+    """
+    row = make_sku_row()
+    assert row["color"] == ""
+    assert row["sku_code"] == ""
+
+
+def test_新建SKU行的图片列表互不共享():
+    """测试场景：连续新建两个 SKU 行，并向第一行追加参考图。
+    验证点：images 必须是每行独立的新列表（防可变默认值/共享引用缺陷）。
+    预期结果：第二行 images 仍为空列表。
+    """
+    a = make_sku_row("黑色")
+    b = make_sku_row("白色")
+    a["images"].append(b"x")
+    assert b["images"] == []
