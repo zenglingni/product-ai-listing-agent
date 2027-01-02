@@ -94,6 +94,7 @@ TOTAL                        890      2    266      2    99%
 
 - 每层目录只放本层用例，**无混层**（对齐"每类测试独立对应专用测试文件"约束）。
 - 打桩纪律（grep 核验）：集成层 monkeypatch 目标只有 `requests`/`time`；组件层只替换 provider 边界与落盘目录（`llm`/`video_gen`/`image_gen`/`listing`/`capture`/`config`），**无任何 `setattr(app, …)`**。
+- **打桩必须"调用时读模块属性"**（2027-01-02 CI 失败教训）：`ui/*` 若写 `from config import missing_config`，函数对象在导入时即被绑定，`monkeypatch.setattr(config, "missing_config", …)` 静默失效。本机因存在 `.env` 而"碰巧绿"，CI 无 `.env` 才暴露。规则：被测试替换的函数/常量一律改成 `import config as _config` 后按 `_config.xxx` 调用；同时每条"某配置项无影响"的用例都应补一条反向断言（打桩成有影响时必须出现），否则只是环境侥幸。
 - 零污染（`find output images platform_maps -newermt`）：P5/P6/P9 各阶段实测无新增文件。
 
 ---
