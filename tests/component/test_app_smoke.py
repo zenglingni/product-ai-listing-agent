@@ -7,7 +7,7 @@ from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
-APP_PATH = Path(__file__).resolve().parents[2] / "app.py"  # tests/component/ → 上两级是仓库根
+APP_PATH = Path(__file__).resolve().parents[2] / "src" / "app.py"  # tests/component/ → 上两级是仓库根，再下到 src/
 
 LISTING_SAMPLE = {
     "saved_at": "2027-01-01 23:35:42.123456",

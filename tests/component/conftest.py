@@ -14,7 +14,8 @@ import pytest
 from PIL import Image
 from streamlit.testing.v1 import AppTest
 
-APP_PATH = Path(__file__).resolve().parents[2] / "app.py"
+# 2027-01-02 目录重构：入口脚本已移入 src/，AppTest 的驱动路径随之变化。
+APP_PATH = Path(__file__).resolve().parents[2] / "src" / "app.py"
 
 # 仓库里真实存在的 PDD 类目字段定义（阶段三/一键流程依赖它，只读）
 PDD_CATEGORY = "箱包皮具/女包/男包 > 女包 > 手提包"

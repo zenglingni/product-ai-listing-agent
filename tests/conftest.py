@@ -1,4 +1,4 @@
-"""测试运行环境准备：把仓库根目录加入 sys.path，使模块可被直接导入；
+"""测试运行环境准备：把 src/ 加入 sys.path，使模块可被直接导入；
 并注册 L7 性能层的 `--perf-record` 开关。
 
 为什么 `--perf-record` 在这里注册、而不是只在 `tests/perf/conftest.py`
@@ -16,9 +16,12 @@
 import sys
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+# 2027-01-02 目录重构：业务模块已移入 src/，导入根随之从仓库根改为 src/。
+# pytest.ini 的 `pythonpath = src` 已覆盖同目录用例；此处保留显式插入，
+# 是为了让「直接 python -c / pytest 其它路径」的场景也无需额外设置环境变量。
+SRC_ROOT = Path(__file__).resolve().parents[1] / "src"
+if str(SRC_ROOT) not in sys.path:
+    sys.path.insert(0, str(SRC_ROOT))
 
 
 def pytest_addoption(parser):

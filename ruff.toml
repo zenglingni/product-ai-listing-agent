@@ -10,23 +10,24 @@
 target-version = "py312"
 # legacy/ 为 2027-01-02 B-1 归档目录（AGENTS §9.1 决策：移入不删除），不参与质量门禁；
 # 与 re/、output/、images/、.venv 一样排除在静态检查之外。
-extend-exclude = ["re", "output", "images", ".venv", "legacy"]
+# 2027-01-02 目录重构：源码移入 src/，legacy 随之变为 src/legacy，排除项同步写全路径。
+extend-exclude = ["re", "output", "images", ".venv", "src/legacy"]
 
 [lint]
 select = ["E4", "E7", "E9", "F"]
 
 # ── 历史问题冻结（只对下列既有文件生效；新增文件/目录一律全量执行）──
-# 每一条都对应 AGENTS.md 里已登记的债项，修复后应删掉对应规则而非长期保留。
+# 每一条都对应 docs/AGENTS.md 里已登记的债项，修复后应删掉对应规则而非长期保留。
 # 2027-01-02（B-8）：app.py 已收敛为 29 行入口，原 E401/E402/E701/E702/E722/E741/F401/
 # F541/F841 全部收敛，故删除该文件的豁免条目（豁免必须随修复一起消失）。
 [lint.per-file-ignores]
 # 提示词模板：E701 紧凑写法、F541 —— T2-3 整理
-"prompt_pdd.py" = ["E701", "F541"]
+"src/prompt_pdd.py" = ["E701", "F541"]
 # 生图集成：E701 紧凑写法 —— T2-1 抽 services 层时消除
-"image_gen.py" = ["E701"]
+"src/image_gen.py" = ["E701"]
 # JSON 清洗用单字母变量 l（P1-7 修复时一并改名）
-"llm.py" = ["E741"]
+"src/llm.py" = ["E741"]
 # 存档层未使用的 build_sku_matrix 导入（T2-3 删除）
-"listing.py" = ["F401"]
+"src/listing.py" = ["F401"]
 # 说明：原 xj.py / grok.py / yunwugpt2.py / platform_maps/mapper.py 的豁免项
 # 已于 2027-01-02（B-1）随文件归档到 legacy/ 而删除 —— 整目录已由 extend-exclude 覆盖。

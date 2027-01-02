@@ -23,7 +23,7 @@ from streamlit.testing.v1 import AppTest
 from ziduan import empty_product, make_sku_row
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-APP_PATH = REPO_ROOT / "app.py"
+APP_PATH = REPO_ROOT / "src" / "app.py"  # 2027-01-02 目录重构：入口脚本移入 src/
 
 # 仓库里真实存在的 PDD 类目字段定义（阶段三渲染依赖它，只读）
 PDD_CATEGORY = "箱包皮具/女包/男包 > 女包 > 手提包"

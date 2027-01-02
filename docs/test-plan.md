@@ -2,9 +2,11 @@
 
 > 文档类型：测试计划 / 基线建设 SSOT
 > 适用仓库：`product-ai-listing-agent`
-> 上游依据：[AGENTS.md](../AGENTS.md)（阶段门禁、硬规则、技术债看板）
+> 上游依据：[AGENTS.md](AGENTS.md)（阶段门禁、硬规则、技术债看板）
 > 状态：**草案，待人工确认「§7 依赖与结构决策」后进入 Phase 0**
 > 生成方式：只读静态盘点 + 本机实测命令（§1 每条均给出可复现命令），未执行任何新的业务代码
+> **路径快照说明（2027-01-02 目录重构）**：正文中的 `app.py`、`ui/`、`platform_maps/` 等为重构前路径，
+> 现状见 [AGENTS.md §0.1 目录结构](AGENTS.md#01-目录结构2027-01-02-目录重构后先看这张映射表)。
 
 ---
 
@@ -273,7 +275,8 @@
 | 配置缺失时给出可见提示 | 1.3s | "检测到 N 项 AI 服务未配置" 横幅可见且不阻断渲染 |
 
 - 合计 **3 passed in 10.7s**（连跑 4 次稳定）；全程零付费 provider 调用。
-- **运行方式（两套环境）**：测试进程用系统 `python3 -m pytest tests/e2e -m e2e`（有 playwright+chromium）；被驱动的应用用 `.venv/bin/python -m streamlit run app.py`（有 streamlit 依赖）。
+- **运行方式（两套环境）**：测试进程用系统 `python3 -m pytest tests/e2e -m e2e`（有 playwright+chromium）；被驱动
+  的应用用 `.venv/bin/python -m streamlit run src/app.py`（有 streamlit 依赖；2027-01-02 目录重构后入口在 src/）。
 - **零脏数据**：以 `cwd=tmp_path` 启动（`listing.PRODUCTS_DIR` 是相对 CWD），`find output images -newermt` 无新增；`ps` 确认无残留 streamlit（匹配到的 2 个进程属于另一项目 `src/streamlit_app.py`，已运行 18h+）。
 - 端口动态 `bind(0)` 获取，teardown `terminate → wait(10) → kill` 并断言端口释放。
 - `.venv` 下默认路径表现为 `572 passed, 1 skipped, 11 deselected`（1 skipped 来自 conftest 的 `importorskip`，因为 `.venv` 无 playwright）。

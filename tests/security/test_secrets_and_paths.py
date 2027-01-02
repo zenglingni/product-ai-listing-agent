@@ -246,7 +246,7 @@ def test_类目转文件名_斜杠输入不产生子目录():
     """
     from platform_maps.capture import _category_to_filename
 
-    base = REPO_ROOT / "platform_maps" / "pdd"
+    base = REPO_ROOT / "src" / "platform_maps" / "pdd"  # 2027-01-02 目录重构：platform_maps 移入 src/
     for category in ["箱包皮具/女包/男包", "../../evil", "/etc/passwd", "女包/../../x", ".."]:
         name = _category_to_filename(category)
         assert "/" not in name, f"类目 {category!r} 生成的文件名仍含分隔符：{name!r}"

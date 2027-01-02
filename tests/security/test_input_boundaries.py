@@ -16,6 +16,9 @@ import requests
 import streamlit as st
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+# 2027-01-02 目录重构：全部业务源码移入 src/，本层按"仓库相对路径"扫描，故仍以
+# REPO_ROOT 为基准；只有"精确取某个源文件"的地方才需要拼上 src 前缀。
+SRC_ROOT = REPO_ROOT / "src"
 
 EXCLUDED_DIR_NAMES = frozenset({
     ".venv", "venv", "node_modules", "output", "images", "re",
@@ -56,8 +59,8 @@ def _ui_sources() -> dict[str, str]:
     若仍只扫 app.py，用例会"因为代码搬了家"而漏检。因此把扫描范围扩大为整个表现层：
     这是**扩大覆盖面**，原有断言条件（数量下限、禁用参数、原样 bytes 证据）一条未放宽。
     """
-    sources = {"app.py": (REPO_ROOT / "app.py").read_text(encoding="utf-8-sig")}
-    for path in sorted((REPO_ROOT / "ui").glob("*.py")):
+    sources = {"app.py": (SRC_ROOT / "app.py").read_text(encoding="utf-8-sig")}
+    for path in sorted((SRC_ROOT / "ui").glob("*.py")):
         sources[f"ui/{path.name}"] = path.read_text(encoding="utf-8-sig")
     return sources
 
@@ -165,7 +168,7 @@ def test_上传字节未经压缩直接驻留session_state():
     assert 'row["sku_image"] = sku_up.read()' in ui_combined, "SKU 单图仍是原样 bytes 写入，请复核"
     assert 'row["images"] = [f.read() for f in refs_up]' in ui_combined, "参考图集仍是原样 bytes 写入，请复核"
 
-    llm_source = (REPO_ROOT / "llm.py").read_text(encoding="utf-8-sig")
+    llm_source = (SRC_ROOT / "llm.py").read_text(encoding="utf-8-sig")
     llm_tree = ast.parse(llm_source)
     llm_uses = sum(
         1 for node in ast.walk(llm_tree)
@@ -176,7 +179,7 @@ def test_上传字节未经压缩直接驻留session_state():
 
     other_users = sorted(
         rel for rel, text in _iter_repo_sources()
-        if rel not in {"llm.py"} and not rel.startswith("tests/") and "_compress_image" in text
+        if rel not in {"src/llm.py"} and not rel.startswith("tests/") and "_compress_image" in text
     )
     assert other_users == [], f"压缩点被复制到了其它模块（重复实现）：{other_users}"
 

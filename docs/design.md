@@ -2,7 +2,7 @@
 
 > 文档类型：SDD / 技术设计（Design）
 > 版本：v1.0 · 日期：2027-01-02
-> 上游：[spec.md](spec.md)、[AGENTS.md](../AGENTS.md) §2 架构、§5 阶段 2/3
+> 上游：[spec.md](spec.md)、[AGENTS.md](AGENTS.md) §2 架构、§5 阶段 2/3
 > 原则：**先行为不变地拆，再单点改逻辑**；任何逻辑变更单独成任务、单独有红→绿证据
 
 ---
@@ -17,26 +17,29 @@ app.py (1802 行 / 26 函数) ── 直接调用 ──> ziduan / listing / llm
 
 问题：UI 渲染、流程编排、状态管理、第三方调用粘合全部堆在一个模块，最长函数 363 行。
 
-### 1.2 目标结构（阶段 B 完成态）
+### 1.2 目标结构（阶段 B 完成态 · 2027-01-02 目录重构后实测）
 
 ```text
-app.py                 # 仅入口：page_config + 侧边栏导航 + 分发到 ui.stageN.render()
-ui/
+src/app.py             # 仅入口：加载 .env + logging + 调用 ui.pipeline.main()
+src/ui/
   __init__.py
-  common.py            # 跨阶段共享：图片展示适配、状态读写小工具、常量
-  archive.py           # 存档区（列表/加载/保存）
-  stage1.py            # render_category / render_basic / render_sku_axis / render_sku_rows
-  stage2.py
-  stage3.py            # 含 _render_pdd / _render_pdd_sku / _render_pdd_form
-  stage4.py
-  stage5.py
-  pipeline.py          # 一键全流程编排
-legacy/                # 归档死代码，不删除，不参与覆盖率与质量门禁
+  common.py            # 跨阶段共享：SRC_ROOT / MAPS_ROOT 常量 + 会话状态读写小工具
+  pdd_form.py          # PDD 表单渲染（_render_pdd）
+  pipeline.py          # page_config、导航、存档区、一键全流程编排
+  sku_editor.py        # SKU 行编辑
+  stage1.py .. stage5.py
+src/legacy/            # 归档死代码，不删除，不参与覆盖率与质量门禁
   mapper.py  xj.py  grok.py  yunwugpt2.py
+src/{config, ziduan, listing, llm, image_gen, video_gen, prompt*, }.py
+src/platform_maps/     # capture.py + pdd/*.json（字段定义数据随代码一起放在 src 下）
 ```
 
-**方向依赖（禁止反向）**：`app.py → ui/* → {ziduan, listing, llm, image_gen, video_gen, prompt*, platform_maps, config}`。
+**方向依赖（禁止反向）**：`src/app.py → ui/* → {ziduan, listing, llm, image_gen, video_gen, prompt*, platform_maps, config}`。
 `ui/*` 之间只允许经 `ui.common` 共享，禁止 `ui.stage2` 导入 `ui.stage1`。
+
+**路径口径**：`src` 是导入根（`pytest.ini: pythonpath = src`），模块名与重构前完全一致；
+运行期产物目录（`output/`、`images/`）仍在仓库根，由 `listing.py` 以**相对 CWD** 定位，
+故启动/测试时的工作目录必须是仓库根（`streamlit run src/app.py`）。
 
 ---
 
@@ -52,7 +55,7 @@ legacy/                # 归档死代码，不删除，不参与覆盖率与质�
 
 | 项 | 内容 |
 | --- | --- |
-| 证据 | `export_sku_rows` 只归一化 `stock`（[ziduan.py L311-L320](../ziduan.py#L311-L320)），`price` 原样透传 → 数字 89 落盘成 int，违反契约 |
+| 证据 | `export_sku_rows` 只归一化 `stock`（[ziduan.py L311-L320](../src/ziduan.py#L311-L320)），`price` 原样透传 → 数字 89 落盘成 int，违反契约 |
 | 修法 | 新增 `_normalize_price_str(value) -> str`：`None`→`""`；`str`→`strip()`（**不改变用户输入精度与格式**，如 `"89.00"` 保持）；`int/float`→`format(v, "g")` 去尾零；不可解析→`str(value)`。`export_sku_rows` 与 `load_product_base` 两处使用 |
 | 影响 | 存档里 `price` 由 `89` 变 `"89"`；旧存档（int）读回时被归一化为 `"89"` |
 | 契约 | 不变（契约本来就要求 string），属"代码向契约对齐" |
@@ -71,7 +74,7 @@ legacy/                # 归档死代码，不删除，不参与覆盖率与质�
 
 | 项 | 内容 |
 | --- | --- |
-| 证据 | [app.py L976-L985](../app.py#L976-L985) `axis2 = s1.get("sku_axis2_name","")`，无论 `has_ax2` 都把它当字典键 |
+| 证据 | [app.py L976-L985](../src/app.py#L976-L985) `axis2 = s1.get("sku_axis2_name","")`，无论 `has_ax2` 都把它当字典键 |
 | 修法 | 仅在 `has_ax2` 为真时写 `axis2` 键；`has_ax2` 为假时规格行只含 `颜色/规格编码/单买价/拼单价/库存` |
 | 影响 | 上架存档 `sku_matrix` 少一个 `"": ""` 脏键；`LISTING_SCHEMA` 的 `additionalProperties: true` 不受影响 |
 | 风险 | 已有上架存档里的历史脏键**不回填、不迁移**（只停止新增），读回时仍会显示；若需清理须另开数据迁移任务 |
@@ -133,9 +136,9 @@ legacy/                # 归档死代码，不删除，不参与覆盖率与质�
 
 | ID | 现状证据 | 修法 | 契约 |
 | --- | --- | --- | --- |
-| C-1（T3-1） | 生图每 prompt 一条无上限线程（[image_gen.py L72-L77](../image_gen.py#L72-L77)、L332、L385） | 引入 `IMAGE_CONCURRENCY`（`config.py` 集中声明，默认 3），并发入口统一改用 `ThreadPoolExecutor(max_workers=N)`；保持**结果顺序 = 输入顺序**（现有 `urls[i]` 索引语义） | 公开签名不变 |
-| C-2（T3-2） | 轮询硬编码 5s×120 次（[video_gen.py L22-L23](../video_gen.py#L22-L23)） | `POLL_INTERVAL`/`POLL_TIMEOUT` 从 `config` 读默认值，模块属性保留可打桩；`_poll` 返回 `{ok, reason, raw}` 并保留旧返回值适配层 | **改变 `_poll` 返回类型 → 需确认**；本阶段先只做参数外置（返回值不动） |
-| C-3（T3-4） | `list_products` 每次 rerun 全量解析（[listing.py L41](../listing.py#L41)） | 目录索引缓存（`(path, mtime, size)` 为键），命中则不重新 `json.loads`；新增 `clear_index_cache()` 供测试与保存后失效 | 公开签名不变 |
+| C-1（T3-1） | 生图每 prompt 一条无上限线程（[image_gen.py L72-L77](../src/image_gen.py#L72-L77)、L332、L385） | 引入 `IMAGE_CONCURRENCY`（`config.py` 集中声明，默认 3），并发入口统一改用 `ThreadPoolExecutor(max_workers=N)`；保持**结果顺序 = 输入顺序**（现有 `urls[i]` 索引语义） | 公开签名不变 |
+| C-2（T3-2） | 轮询硬编码 5s×120 次（[video_gen.py L22-L23](../src/video_gen.py#L22-L23)） | `POLL_INTERVAL`/`POLL_TIMEOUT` 从 `config` 读默认值，模块属性保留可打桩；`_poll` 返回 `{ok, reason, raw}` 并保留旧返回值适配层 | **改变 `_poll` 返回类型 → 需确认**；本阶段先只做参数外置（返回值不动） |
+| C-3（T3-4） | `list_products` 每次 rerun 全量解析（[listing.py L41](../src/listing.py#L41)） | 目录索引缓存（`(path, mtime, size)` 为键），命中则不重新 `json.loads`；新增 `clear_index_cache()` 供测试与保存后失效 | 公开签名不变 |
 
 > 本阶段不改 Streamlit 运行模型（T3-3 不做），不做结果指纹缓存（T3-7）、不改 `st.data_editor`（T3-5）、不做图片压缩策略（T3-6）。
 

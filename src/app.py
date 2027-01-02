@@ -8,7 +8,10 @@
     ui/stage1..5.py 各阶段渲染
     ui/pipeline.py  页面配置、导航、存档区、一键全流程
 保留 app.py 作为 Streamlit 入口是刻意设计：组件层用例用
-`AppTest.from_file("app.py")` 驱动，文件路径属于对外契约，不得变更。
+`AppTest.from_file(...)` 驱动，文件路径属于对外契约（2027-01-02 目录重构后
+该路径变为 `src/app.py`，5 处测试常量已同步）。
+启动方式：`streamlit run src/app.py` —— streamlit 会把入口脚本所在目录
+（src/）插到 sys.path 首位，故 ui/*、ziduan 等平铺模块照常可导入。
 """
 import logging
 

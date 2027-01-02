@@ -51,12 +51,17 @@ jobs:
 
       - name: Pytest + coverage gate
         # P10 收口：全量用例与覆盖率门禁合并为一次执行（避免同一套用例跑三遍）
-        # 口径与阈值见 checklist.md §2 与 docs/test-plan.md §2.1：
+        # 口径与阈值见 docs/checklist.md §2 与 docs/test-plan.md §2.1：
         #   分母 A（逻辑层 10 个模块）行+分支合并 ≥ 80%（C-1/C-2）；
         #   分母 B（表现层 app.py + ui/ 包）行+分支合并 ≥ 60%（C-4）。
-        # 阈值取计划目标值而非当前实测值（99% / 90%），避免门禁随基线漂移而变脆。
+        # 阈值取计划目标值而非当前实测值（99% / 91%），避免门禁随基线漂移而变脆。
         # 2027-01-02（B-8）：表现层按 ui/ 拆分后，分母 B 由"仅 app.py"扩为"app.py + ui/*.py"，
         # 否则 1,273 行界面代码会落到门禁之外（等于用搬文件的方式刷指标）。阈值 60 未下调。
+        # 2027-01-02 目录重构：源码移入 src/ 后，`--cov=<模块名>` 仍然有效（pytest.ini 的
+        # pythonpath=src 保证可导入），但 coverage report 的 --include 必须写成 src/ 前缀：
+        # 实测带斜杠的旧模式（platform_maps/capture.py、ui/*.py）在搬迁后**匹配不到任何文件**，
+        # 会让 40 行 capture.py 与 1,336 行 ui 代码静默退出分母（分母 B 只剩 7 行 app.py，
+        # 覆盖率虚高到 89%）。带 src/ 前缀后两份口径恢复完整（981 / 1,343 statements）。
         run: |
           python -m pytest -q \
             --cov=ziduan --cov=listing --cov=config --cov=llm \
@@ -65,6 +70,6 @@ jobs:
             --cov=platform_maps.capture \
             --cov=app --cov=ui --cov-branch --cov-report=
           python -m coverage report \
-            --include="ziduan.py,listing.py,config.py,llm.py,image_gen.py,video_gen.py,prompt.py,prompt_pdd.py,prompt_video.py,platform_maps/capture.py" \
+            --include="src/ziduan.py,src/listing.py,src/config.py,src/llm.py,src/image_gen.py,src/video_gen.py,src/prompt.py,src/prompt_pdd.py,src/prompt_video.py,src/platform_maps/capture.py" \
             --fail-under=80
-          python -m coverage report --include="app.py,ui/*.py" --fail-under=60
+          python -m coverage report --include="src/app.py,src/ui/*.py" --fail-under=60

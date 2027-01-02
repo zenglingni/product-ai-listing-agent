@@ -45,18 +45,22 @@ The project follows a staged product-content pipeline:
 ## Repository Layout
 
 ```text
-app.py                  Main Streamlit app
-llm.py                  LLM and vision-call wrapper
-ziduan.py               Product data model and SKU helpers
-prompt.py               Product enrichment prompts
-prompt_pdd.py           PDD listing prompt and mapping helpers
-prompt_video.py         Selling-video prompt helpers
-listing.py              Local product/listing persistence
-image_gen.py            Image generation helpers
-video_gen.py            Video generation helpers
-platform_maps/          Platform field mapping examples
+src/                    All Python source code (import root)
+  app.py                Main Streamlit entry
+  config.py             Env config checks and runtime tuning knobs
+  llm.py                LLM and vision-call wrapper
+  ziduan.py             Product data model, SKU helpers, serialization
+  listing.py            Local product/listing persistence
+  image_gen.py          Image generation helpers
+  video_gen.py          Video generation helpers
+  prompt*.py            Product / PDD / video prompt templates
+  ui/                   Streamlit UI layer (pipeline + stage1..5)
+  platform_maps/        Platform field mapping code and PDD field data
+  legacy/               Archived unused modules (kept, excluded from checks)
+tests/                  Layered test suite (unit/contract/integration/component/security/perf/e2e)
+docs/                   Spec, design, task list, test plan, checklist, agent handbook, assets
 re/my-video/            Remotion product-video template
-docs/assets/            Public README assets
+output/  images/        Runtime artifacts (gitignored)
 ```
 
 ## Quick Start
@@ -66,7 +70,7 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 Copy-Item .env.example .env
-streamlit run app.py
+streamlit run src/app.py
 ```
 
 For the Remotion video template:

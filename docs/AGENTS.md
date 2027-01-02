@@ -2,7 +2,7 @@
 
 > 文档类型：SDD 主索引 / 优化工作单一事实来源（SSOT）
 > 版本：v1.0 · 生成方式：全仓库只读静态分析 + 依赖与 API 签名核验（未做端到端运行，原因见 §8.2）
-> 适用范围：本仓库全部 Python 模块、`platform_maps/`、`re/my-video/`
+> 适用范围：本仓库全部 Python 模块（2027-01-02 起位于 `src/`）、`src/platform_maps/`、`re/my-video/`
 > 阅读者：人类工程师与 AI 编码代理。**任何 AI 代理在本仓库动手前必须先读完本文档。**
 
 ---
@@ -18,6 +18,38 @@
 7. **不声称未执行的验证**：未运行过的测试/构建不得报告为通过。
 8. **提交粒度**：一个原子任务一个提交；提交信息用 `type(scope): subject`（`feat|fix|refactor|test|docs|chore`）。
 9. **提 PR 前自查**：§7.4 的 Checklist 全绿，否则不算完成。
+
+---
+
+## 0.1 目录结构（2027-01-02 目录重构后，先看这张映射表）
+
+全部 Python 源码已收进 `src/`，`src` 即**导入根**（`pytest.ini` 设了 `pythonpath = src`），
+因此 `import config` / `from ziduan import ...` / `from ui.pipeline import main` 这类
+**模块名全部未变**，只有"按文件路径访问"的地方改了。
+
+```text
+src/app.py                 Streamlit 入口（启动：streamlit run src/app.py）
+src/config.py              配置校验与并发/轮询参数
+src/ziduan.py              数据模型 EMPTY_PRODUCT / SKU 矩阵 / 序列化
+src/listing.py             商品存档与上架存档读写
+src/llm.py                 LLM 与识图封装
+src/image_gen.py  src/video_gen.py
+src/prompt.py  src/prompt_pdd.py  src/prompt_video.py
+src/ui/                    表现层（pipeline + stage1..5 + common + pdd_form + sku_editor）
+src/legacy/                2027-01-02 B-1 归档死代码（不参与门禁，保留不删除）
+src/platform_maps/         平台字段定义代码 capture.py + pdd/*.json 数据
+tests/                     分层测试（unit/contract/integration/component/data_consistency/security/perf/e2e）
+docs/                      spec.md / design.md / tasks.md / test-plan.md / checklist.md / AGENTS.md / assets
+re/my-video/               Remotion 模板（JS，不进 src）
+images/  output/           运行期产物（gitignored）
+```
+
+**旧路径 → 新路径**：`app.py`→`src/app.py`，其余根级 `*.py` 同理加 `src/` 前缀；
+`ui/`→`src/ui/`、`legacy/`→`src/legacy/`、`platform_maps/`→`src/platform_maps/`；
+`AGENTS.md`/`checklist.md`→`docs/`。`tests/`、`re/`、`images/`、`output/`、根级配置文件位置不变。
+
+> 说明：本文档 §2 起的正文（含行数、代码行号、历史验收记录）是**重构前的静态分析快照**，
+> 其中的裸路径（如"app.py L1517"）请按上表映射后阅读；markdown 链接已全部改为新路径。
 
 ---
 
@@ -42,24 +74,27 @@
 python -m venv .venv && .venv/bin/python -m pip install -r requirements-dev.txt
 
 # 启动（需先 cp .env.example .env 并填 key）
-streamlit run app.py
+# 2027-01-02 目录重构：入口脚本移入 src/，streamlit 会把入口脚本所在目录（src/）加入 sys.path
+streamlit run src/app.py
 
 # 语法体检（当前基线：通过）
-python -m py_compile app.py
+python -m py_compile src/app.py
 
-# 测试（T1-1/T1-2 建立；2027-01-02 删除 Coze 功能后当前基线：532 passed, 0 skipped, 14 deselected / 86s）
+# 测试（T1-1/T1-2 建立；2027-01-02 目录重构后当前基线：578 passed, 1 skipped, 11 deselected）
 .venv/bin/python -m pytest -q
 
-# 覆盖率门禁（P10 建立，与 CI 的 step 完全一致；阈值见 §7.1 M-06 与 checklist.md）
+# 覆盖率门禁（P10 建立，与 CI 的 step 完全一致；阈值见 §7.1 M-06 与 docs/checklist.md §2）
 # 2027-01-02（B-8）：表现层按 ui/ 拆分后，分母 B 由"仅 app.py"扩为"app.py + ui/*.py"
+# 2027-01-02 目录重构：--cov=<模块名> 不用改（pythonpath=src），但 coverage report 的
+# --include 必须带 src/ 前缀，否则 capture.py 与 ui/*.py 会静默退出分母（实测假绿）
 .venv/bin/python -m pytest -q --cov=ziduan --cov=listing --cov=config --cov=llm \
   --cov=image_gen --cov=video_gen --cov=prompt --cov=prompt_pdd --cov=prompt_video \
   --cov=platform_maps.capture \
   --cov=app --cov=ui --cov-branch --cov-report=
 .venv/bin/python -m coverage report \
-  --include="ziduan.py,listing.py,config.py,llm.py,image_gen.py,video_gen.py,prompt.py,prompt_pdd.py,prompt_video.py,platform_maps/capture.py" \
+  --include="src/ziduan.py,src/listing.py,src/config.py,src/llm.py,src/image_gen.py,src/video_gen.py,src/prompt.py,src/prompt_pdd.py,src/prompt_video.py,src/platform_maps/capture.py" \
   --fail-under=80
-.venv/bin/python -m coverage report --include="app.py,ui/*.py" --fail-under=60
+.venv/bin/python -m coverage report --include="src/app.py,src/ui/*.py" --fail-under=60
 
 # 性能基准（P8 建立，默认不出现在 pytest -q 中）
 .venv/bin/python -m pytest -m perf -q
@@ -68,7 +103,7 @@ python3 -m pytest tests/e2e -m e2e -q
 
 # 静态检查（T1-3 建立，当前基线：均通过）
 .venv/bin/ruff check .     # 配置见 ruff.toml（最小规则集 + 历史问题冻结）
-.venv/bin/mypy             # 配置见 mypy.ini（只查 ziduan.py / listing.py）
+.venv/bin/mypy             # 配置见 mypy.ini（只查 src/ziduan.py / src/listing.py）
 
 # CI（T1-4，P10 起含覆盖率门禁）：push main / 任何 PR 自动跑上面四项，配置见 .github/workflows/ci.yml
 # 本地等价复现：python -m compileall -q . -x '(\.venv|node_modules|output|images)' && ruff check . && mypy && pytest -q
@@ -112,17 +147,17 @@ cd re/my-video && npm install && npm run dev
 
 | 模块 | 行数 | 职责 | 关键入口 | 备注 |
 | --- | --- | --- | --- | --- |
-| [app.py](app.py) | 1802 | 全部 UI、流程编排、状态管理 | `main()` L1517 | `render_stage1` 单函数 **363 行**；`_render_capture_new` **重复定义两次**（L732、L1014） |
-| [ziduan.py](ziduan.py) | 353 | `EMPTY_PRODUCT` schema、SKU 矩阵、导出/恢复 | `build_sku_matrix` L190、`export_sku_rows` L242、`load_product` L298 | 唯一的结构契约来源，但**无校验、无类型注解** |
-| [llm.py](llm.py) | 252 | 文本/识图调用、JSON 解析、图片压缩与中转上传 | `_call` L108、`call_llm_json` L150、`call_llm_vision` L168 | 配置在 import 时读取（L9–L12） |
-| [image_gen.py](image_gen.py) | 310 | 生图调度：云雾 → 云雾备用 → grsai 三级降级；banana 分支 | `generate_images` L237、`generate_shot_images` L263 | **每 prompt 一条线程，无并发上限** |
-| [video_gen.py](video_gen.py) | 118 | 视频提交/查询/下载 | `create_video` L36、`poll_until_done` L62 | 轮询参数硬编码 L14–L15 |
-| [listing.py](listing.py) | 107 | 存档读写 | `save_product` L20、`list_products` L37 | 每次调用全量扫盘解析 JSON；存档**信息有损** |
-| [prompt.py](prompt.py) | 137 | stage2 文案 / 识图提示词 | `build_stage2_prompt` L38 | 纯字符串，无版本号 |
-| [prompt_pdd.py](prompt_pdd.py) | 350 | PDD 文案 / 表单 1:1 填写 / 主图 & 详情图提示词 | `build_pdd_form_prompt` L258、`build_xiangxitu_prompts` L188 | `build_pdd_prompt`、`PDD_ATTR_OPTIONS` 已成死代码 |
-| [prompt_video.py](prompt_video.py) | 75 | 两段视频脚本提示词与解析 | `parse_two_scripts` L66 | 解析失败时"对半切"兜底 |
-| [platform_maps/capture.py](platform_maps/capture.py) | 136 | 表单截图 → 字段定义 JSON 落盘 | `capture_fields_from_image` L67 | 直接写仓库内文件 |
-| [platform_maps/mapper.py](platform_maps/mapper.py) | 252 | 字段映射为平台上架结构 | `build_platform_output` L92 | **全仓库无任何引用（死代码）**；`_resolve` 的 `sku_rows[]` 分支为残缺实现（L48–L53 提前 return） |
+| [app.py](../src/app.py) | 1802 | 全部 UI、流程编排、状态管理 | `main()` L1517 | `render_stage1` 单函数 **363 行**；`_render_capture_new` **重复定义两次**（L732、L1014） |
+| [ziduan.py](../src/ziduan.py) | 353 | `EMPTY_PRODUCT` schema、SKU 矩阵、导出/恢复 | `build_sku_matrix` L190、`export_sku_rows` L242、`load_product` L298 | 唯一的结构契约来源，但**无校验、无类型注解** |
+| [llm.py](../src/llm.py) | 252 | 文本/识图调用、JSON 解析、图片压缩与中转上传 | `_call` L108、`call_llm_json` L150、`call_llm_vision` L168 | 配置在 import 时读取（L9–L12） |
+| [image_gen.py](../src/image_gen.py) | 310 | 生图调度：云雾 → 云雾备用 → grsai 三级降级；banana 分支 | `generate_images` L237、`generate_shot_images` L263 | **每 prompt 一条线程，无并发上限** |
+| [video_gen.py](../src/video_gen.py) | 118 | 视频提交/查询/下载 | `create_video` L36、`poll_until_done` L62 | 轮询参数硬编码 L14–L15 |
+| [listing.py](../src/listing.py) | 107 | 存档读写 | `save_product` L20、`list_products` L37 | 每次调用全量扫盘解析 JSON；存档**信息有损** |
+| [prompt.py](../src/prompt.py) | 137 | stage2 文案 / 识图提示词 | `build_stage2_prompt` L38 | 纯字符串，无版本号 |
+| [prompt_pdd.py](../src/prompt_pdd.py) | 350 | PDD 文案 / 表单 1:1 填写 / 主图 & 详情图提示词 | `build_pdd_form_prompt` L258、`build_xiangxitu_prompts` L188 | `build_pdd_prompt`、`PDD_ATTR_OPTIONS` 已成死代码 |
+| [prompt_video.py](../src/prompt_video.py) | 75 | 两段视频脚本提示词与解析 | `parse_two_scripts` L66 | 解析失败时"对半切"兜底 |
+| [platform_maps/capture.py](../src/platform_maps/capture.py) | 136 | 表单截图 → 字段定义 JSON 落盘 | `capture_fields_from_image` L67 | 直接写仓库内文件 |
+| [platform_maps/mapper.py](../src/legacy/mapper.py) | 252 | 字段映射为平台上架结构 | `build_platform_output` L92 | **全仓库无任何引用（死代码）**；`_resolve` 的 `sku_rows[]` 分支为残缺实现（L48–L53 提前 return） |
 | xj.py / grok.py / yunwugpt2.py | 217/182/49 | 独立 Streamlit 试验脚本（生图/视频试验台） | 各自模块顶层直接渲染 | 与主应用无引用关系，**开发残留** |
 
 ### 2.3 主数据流（一次完整跑批）
@@ -143,8 +178,8 @@ stage1 人工录入(含 SKU 行 + 实拍图 bytes / 合成图路径)
 
 - 单一巨型 dict `st.session_state["product"]`，含 `stage1..stage5`，嵌套 5 层，**无 schema 校验、无迁移版本号**。
 - 3 种数据形态混用：`bytes`（上传图）、本地路径 `str`（合成图/生成图）、远端 `URL`。
-- 保存/恢复链路**有损**：`save_product` 丢弃 `images` bytes 与 `image_impression`（[listing.py L28-L32](listing.py#L28-L32)），`load_product_base` 把图片重置为空（[listing.py L56-L61](listing.py#L56-L61)），要求用户重新上传。
-- 平台维度被写死在 `stage3.pdd` 键名内（[ziduan.py L93-L113](ziduan.py#L93-L113)），而 `PLATFORM_OPTIONS` 已预留多平台扩展。
+- 保存/恢复链路**有损**：`save_product` 丢弃 `images` bytes 与 `image_impression`（[listing.py L28-L32](../src/listing.py#L28-L32)），`load_product_base` 把图片重置为空（[listing.py L56-L61](../src/listing.py#L56-L61)），要求用户重新上传。
+- 平台维度被写死在 `stage3.pdd` 键名内（[ziduan.py L93-L113](../src/ziduan.py#L93-L113)），而 `PLATFORM_OPTIONS` 已预留多平台扩展。
 
 ---
 
@@ -157,50 +192,50 @@ stage1 人工录入(含 SKU 行 + 实拍图 bytes / 合成图路径)
 
 | ID | 问题 | 证据 | 影响 |
 | --- | --- | --- | --- |
-| P0-1 | **Streamlit 已移除 `use_column_width` 参数**，但仍被调用 3 次；实测 `st.image` 签名仅含 `width` / `use_container_width` | [app.py L1184](app.py#L1184)、[app.py L1258](app.py#L1258)、[app.py L1429](app.py#L1429)；`inspect.signature(st.image)` 于 1.62.0 实测无该参数 | 进入 stage4 详情图展示、stage5 选图时报 `TypeError`，页面不可用；`try/except` 会掩盖为"图 N"占位，用户看不到图 |
-| P0-2 | **依赖未声明/未锁定**：`Pillow` 被 `_compress_image` 使用却不在 requirements；三项依赖无版本约束；源码声明 Streamlit 1.37.1 与实装 1.62.0 不一致 | [requirements.txt](requirements.txt)、[llm.py L30-L50](llm.py#L30-L50)、[app.py L4](app.py#L4) | 任何新机器 `pip install -r requirements.txt` 后行为不可复现；P0-1 正是该漂移的直接后果 |
-| P0-3 | **`export_sku_rows` 可能抛异常导致保存整体失败**：`int(row["stock"])` 对 `"9999.0"`/空格/非数字直接 `ValueError`；`row["color"]` 对旧存档缺键直接 `KeyError` | [ziduan.py L246-L252](ziduan.py#L246-L252)、调用点 [listing.py L29](listing.py#L29) | 用户点"保存"报错且无法定位；`save_product` 失败还会拖垮一键流程末端 |
-| P0-4 | **缺失配置无 fail-fast**：`IMAGE_RELAY_URL` 为空时 `requests.post("")` 抛 `MissingSchema`，错误文本对用户无意义；工作流 `workflow_id` 为空时运行到深处才报 HTTP 错误 | [llm.py L56-L75](llm.py#L56-L75)（原 `coze_workflow.py` / `cozedaihuo.py` 同类证据已于 2027-01-02 随模块删除） | 已关闭：`llm._upload_to_relay` 空地址改为可读 `RuntimeError`；工作流侧问题随 Coze 模块删除消失 |
+| P0-1 | **Streamlit 已移除 `use_column_width` 参数**，但仍被调用 3 次；实测 `st.image` 签名仅含 `width` / `use_container_width` | [app.py L1184](../src/app.py#L1184)、[app.py L1258](../src/app.py#L1258)、[app.py L1429](../src/app.py#L1429)；`inspect.signature(st.image)` 于 1.62.0 实测无该参数 | 进入 stage4 详情图展示、stage5 选图时报 `TypeError`，页面不可用；`try/except` 会掩盖为"图 N"占位，用户看不到图 |
+| P0-2 | **依赖未声明/未锁定**：`Pillow` 被 `_compress_image` 使用却不在 requirements；三项依赖无版本约束；源码声明 Streamlit 1.37.1 与实装 1.62.0 不一致 | [requirements.txt](../requirements.txt)、[llm.py L30-L50](../src/llm.py#L30-L50)、[app.py L4](../src/app.py#L4) | 任何新机器 `pip install -r requirements.txt` 后行为不可复现；P0-1 正是该漂移的直接后果 |
+| P0-3 | **`export_sku_rows` 可能抛异常导致保存整体失败**：`int(row["stock"])` 对 `"9999.0"`/空格/非数字直接 `ValueError`；`row["color"]` 对旧存档缺键直接 `KeyError` | [ziduan.py L246-L252](../src/ziduan.py#L246-L252)、调用点 [listing.py L29](../src/listing.py#L29) | 用户点"保存"报错且无法定位；`save_product` 失败还会拖垮一键流程末端 |
+| P0-4 | **缺失配置无 fail-fast**：`IMAGE_RELAY_URL` 为空时 `requests.post("")` 抛 `MissingSchema`，错误文本对用户无意义；工作流 `workflow_id` 为空时运行到深处才报 HTTP 错误 | [llm.py L56-L75](../src/llm.py#L56-L75)（原 `coze_workflow.py` / `cozedaihuo.py` 同类证据已于 2027-01-02 随模块删除） | 已关闭：`llm._upload_to_relay` 空地址改为可读 `RuntimeError`；工作流侧问题随 Coze 模块删除消失 |
 
 ### 3.2 P1（可用性 / 可维护性）
 
 | ID | 问题 | 证据 | 影响 |
 | --- | --- | --- | --- |
-| P1-1 | `app.py` 单体化：1,884 行 / 27 函数，`render_stage1` 363 行、`render_stage4` 约 210 行、一键流程约 200 行 | [app.py L70-L433](app.py#L70-L433)、[app.py L1086-L1297](app.py#L1086-L1297)、[app.py L1653-L1853](app.py#L1653-L1853) | 无法单测、无法并行开发、合并冲突高发 |
-| P1-2 | **重复实现**：中转上传 3 份（原 4 份）；SSE 解析 / Coze 视频流程 **2 / 2 份已随模块删除归零** | [llm.py L56-L83](llm.py#L56-L83)、[image_gen.py L28-L48](image_gen.py#L28-L48)（原 coze 两份的 SSE/上传/下载复制证据已于 2027-01-02 随模块删除） | 剩余单份实现无需再收敛；跨实现超时不一致风险消除 |
-| P1-3 | **配置在 import 时固化**（`os.getenv` 于模块顶层执行），测试无法注入、运行期不可切换 | [llm.py L9-L12](llm.py#L9-L12)、[image_gen.py L10-L17](image_gen.py#L10-L17)、[video_gen.py L9-L16](video_gen.py#L9-L16) | 无依赖注入点，任何 provider 相关逻辑不可测（Coze 两份已随模块删除） |
-| P1-4 | **长任务内联阻塞 Streamlit 脚本线程**：视频轮询最长 `120 × 5s = 600s` 独占会话；一键流程把 6 个步骤串在单次 rerun 内 | [app.py L1485-L1539](app.py#L1485-L1539)、[video_gen.py L14-L15](video_gen.py#L14-L15)、[app.py L1681-L1853](app.py#L1681-L1853) | 会话不可交互、刷新即丢进度，无法取消/续跑 |
-| P1-5 | ~~**从工作线程写 `st.session_state`**（普通视频/精品视频两线程直接改 `s5`）~~ **部分消除（2027-01-02）**：精品视频线程随 Coze 删除；一键流程的普通视频改为同线程内顺序调用，唯一剩余线程为识图 30s 超时探针（只写局部 dict） | [app.py L1648-L1656](app.py#L1648-L1656) | 已关闭：不再有跨线程写 `session_state` |
-| P1-6 | **异常处理形同虚设**：全仓库 72 个 `except` handler 中 53 个捕获 `Exception`，其中 **6 个是纯 `pass`**（静默吞掉，2027-01-02 复测；原 9 个）；用 `print` 当日志（36 处，复测） | AST 统计；纯 `pass` 站点：[app.py L126](app.py#L126)、[L308](app.py#L308)、[L348](app.py#L348)、[L653](app.py#L653)、[listing.py L48](listing.py#L48)、[L100](listing.py#L100) | 线上无 trace、故障无法定位；P0-1 正是被 `try/except` 吞成"图 N"占位 |
-| P1-7 | **JSON 解析脆弱**：仅剥离以 ``` 开头的行，模型多输出一句解释即失败；无 schema 校验、无修复重试 | [llm.py L157-L165](llm.py#L157-L165)、[llm.py L211-L229](llm.py#L211-L229) | 文案/表单阶段随机失败，用户只看到"解析失败" |
-| P1-8 | **识图调用无重试**（与文本调用策略不一致，且注释表明是有意为之但无降级） | [llm.py L193-L208](llm.py#L193-L208) | 网络抖动即整步失败 |
-| P1-9 | **失败原因丢失**：`_poll` 超时/失败统一返回 `None`，上层只剩"生成失败" | [image_gen.py L73-L89](image_gen.py#L73-L89) | 无法区分限流、内容审核、服务故障 |
-| P1-10 | **存档信息有损**：重载后实拍图/识图结果必然丢失，`composite` 指向 `/tmp` 临时文件（重启后失效） | [listing.py L20-L62](listing.py#L20-L62)、[app.py L322-L325](app.py#L322-L325) | 用户必须反复重传；跨会话不可续 |
+| P1-1 | `app.py` 单体化：1,884 行 / 27 函数，`render_stage1` 363 行、`render_stage4` 约 210 行、一键流程约 200 行 | [app.py L70-L433](../src/app.py#L70-L433)、[app.py L1086-L1297](../src/app.py#L1086-L1297)、[app.py L1653-L1853](../src/app.py#L1653-L1853) | 无法单测、无法并行开发、合并冲突高发 |
+| P1-2 | **重复实现**：中转上传 3 份（原 4 份）；SSE 解析 / Coze 视频流程 **2 / 2 份已随模块删除归零** | [llm.py L56-L83](../src/llm.py#L56-L83)、[image_gen.py L28-L48](../src/image_gen.py#L28-L48)（原 coze 两份的 SSE/上传/下载复制证据已于 2027-01-02 随模块删除） | 剩余单份实现无需再收敛；跨实现超时不一致风险消除 |
+| P1-3 | **配置在 import 时固化**（`os.getenv` 于模块顶层执行），测试无法注入、运行期不可切换 | [llm.py L9-L12](../src/llm.py#L9-L12)、[image_gen.py L10-L17](../src/image_gen.py#L10-L17)、[video_gen.py L9-L16](../src/video_gen.py#L9-L16) | 无依赖注入点，任何 provider 相关逻辑不可测（Coze 两份已随模块删除） |
+| P1-4 | **长任务内联阻塞 Streamlit 脚本线程**：视频轮询最长 `120 × 5s = 600s` 独占会话；一键流程把 6 个步骤串在单次 rerun 内 | [app.py L1485-L1539](../src/app.py#L1485-L1539)、[video_gen.py L14-L15](../src/video_gen.py#L14-L15)、[app.py L1681-L1853](../src/app.py#L1681-L1853) | 会话不可交互、刷新即丢进度，无法取消/续跑 |
+| P1-5 | ~~**从工作线程写 `st.session_state`**（普通视频/精品视频两线程直接改 `s5`）~~ **部分消除（2027-01-02）**：精品视频线程随 Coze 删除；一键流程的普通视频改为同线程内顺序调用，唯一剩余线程为识图 30s 超时探针（只写局部 dict） | [app.py L1648-L1656](../src/app.py#L1648-L1656) | 已关闭：不再有跨线程写 `session_state` |
+| P1-6 | **异常处理形同虚设**：全仓库 72 个 `except` handler 中 53 个捕获 `Exception`，其中 **6 个是纯 `pass`**（静默吞掉，2027-01-02 复测；原 9 个）；用 `print` 当日志（36 处，复测） | AST 统计；纯 `pass` 站点：[app.py L126](../src/app.py#L126)、[L308](../src/app.py#L308)、[L348](../src/app.py#L348)、[L653](../src/app.py#L653)、[listing.py L48](../src/listing.py#L48)、[L100](../src/listing.py#L100) | 线上无 trace、故障无法定位；P0-1 正是被 `try/except` 吞成"图 N"占位 |
+| P1-7 | **JSON 解析脆弱**：仅剥离以 ``` 开头的行，模型多输出一句解释即失败；无 schema 校验、无修复重试 | [llm.py L157-L165](../src/llm.py#L157-L165)、[llm.py L211-L229](../src/llm.py#L211-L229) | 文案/表单阶段随机失败，用户只看到"解析失败" |
+| P1-8 | **识图调用无重试**（与文本调用策略不一致，且注释表明是有意为之但无降级） | [llm.py L193-L208](../src/llm.py#L193-L208) | 网络抖动即整步失败 |
+| P1-9 | **失败原因丢失**：`_poll` 超时/失败统一返回 `None`，上层只剩"生成失败" | [image_gen.py L73-L89](../src/image_gen.py#L73-L89) | 无法区分限流、内容审核、服务故障 |
+| P1-10 | **存档信息有损**：重载后实拍图/识图结果必然丢失，`composite` 指向 `/tmp` 临时文件（重启后失效） | [listing.py L20-L62](../src/listing.py#L20-L62)、[app.py L322-L325](../src/app.py#L322-L325) | 用户必须反复重传；跨会话不可续 |
 | P1-11 | **无测试、无 lint/类型检查、无 CI**：0 个测试文件，无 `pytest`/`ruff`/`mypy` 配置（测试已于 T1-1/T1-2 起步：130 条，仍缺 lint/CI） | 仓库根目录 | 无回归防线，重构风险不可控 |
-| P1-12 | ~~**`export_product` 遇到已上传的 SKU 单图会崩溃**~~ **已修复（2027-01-01）**：`sku_image`(bytes) 置 `None` 并记录 `_sku_image_count`，`load_product` 对称清理该记录字段 | [ziduan.py export_product](ziduan.py#L293-L317)、写入点 [app.py L280](app.py#L280)、导出入口 [app.py L1660-L1664](app.py#L1660-L1664) | 已关闭：`tests/test_product_io.py::test_导出已上传SKU图不再崩溃` 锁定，103 passed |
+| P1-12 | ~~**`export_product` 遇到已上传的 SKU 单图会崩溃**~~ **已修复（2027-01-01）**：`sku_image`(bytes) 置 `None` 并记录 `_sku_image_count`，`load_product` 对称清理该记录字段 | [ziduan.py export_product](../src/ziduan.py#L293-L317)、写入点 [app.py L280](../src/app.py#L280)、导出入口 [app.py L1660-L1664](../src/app.py#L1660-L1664) | 已关闭：`tests/test_product_io.py::test_导出已上传SKU图不再崩溃` 锁定，103 passed |
 
 ### 3.3 P2（质量债）
 
 | ID | 问题 | 证据 |
 | --- | --- | --- |
-| P2-1 | 死代码：`platform_maps/mapper.py` 全仓库无引用；`xj.py`、`grok.py`、`yunwugpt2.py` 为孤立脚本（`coze_zhutu.py` 已于 2027-01-02 删除）；`build_pdd_prompt`/`PDD_ATTR_OPTIONS`/`PDD_OUTPUT_FIELDS`/`GPTIMAGE2_MODELS`/`BANANA_MODELS` 被 import 但从未使用（5 个，原 8 个） | [app.py L14-L24](app.py#L14-L24) |
-| P2-2 | `_render_capture_new` 在 `app.py` 中定义两次（后者覆盖前者） | [app.py L732-L755](app.py#L732-L755)、[app.py L1014-L1037](app.py#L1014-L1037) |
-| P2-3 | `image_gen._worker` 的 banana 循环 `for image_size in ["2K","2K"]`（重复值，降级意图丢失） | [image_gen.py L199-L208](image_gen.py#L199-L208) |
-| P2-4 | 引擎命名三套并存：`ENGINE_OPTIONS=["sora","banana"]`、`_init_stage4_sku` 默认 `"sora"`、一键流程默认 `"gptimage2"` | [app.py L1046](app.py#L1046)、[app.py L1061](app.py#L1061)、[app.py L1763](app.py#L1763) |
-| P2-5 | Windows 绝对路径硬编码（`D:\download\...`）残留在 1 个文件的测试入口（原 4 个，3 个 Coze 文件已删除） | [llm.py L237](llm.py#L237) |
-| P2-6 | import 期副作用：创建目录（`os.makedirs`/`mkdir`） | [image_gen.py L17](image_gen.py#L17)、[listing.py L12-L15](listing.py#L12-L15) |
+| P2-1 | 死代码：`platform_maps/mapper.py` 全仓库无引用；`xj.py`、`grok.py`、`yunwugpt2.py` 为孤立脚本（`coze_zhutu.py` 已于 2027-01-02 删除）；`build_pdd_prompt`/`PDD_ATTR_OPTIONS`/`PDD_OUTPUT_FIELDS`/`GPTIMAGE2_MODELS`/`BANANA_MODELS` 被 import 但从未使用（5 个，原 8 个） | [app.py L14-L24](../src/app.py#L14-L24) |
+| P2-2 | `_render_capture_new` 在 `app.py` 中定义两次（后者覆盖前者） | [app.py L732-L755](../src/app.py#L732-L755)、[app.py L1014-L1037](../src/app.py#L1014-L1037) |
+| P2-3 | `image_gen._worker` 的 banana 循环 `for image_size in ["2K","2K"]`（重复值，降级意图丢失） | [image_gen.py L199-L208](../src/image_gen.py#L199-L208) |
+| P2-4 | 引擎命名三套并存：`ENGINE_OPTIONS=["sora","banana"]`、`_init_stage4_sku` 默认 `"sora"`、一键流程默认 `"gptimage2"` | [app.py L1046](../src/app.py#L1046)、[app.py L1061](../src/app.py#L1061)、[app.py L1763](../src/app.py#L1763) |
+| P2-5 | Windows 绝对路径硬编码（`D:\download\...`）残留在 1 个文件的测试入口（原 4 个，3 个 Coze 文件已删除） | [llm.py L237](../src/llm.py#L237) |
+| P2-6 | import 期副作用：创建目录（`os.makedirs`/`mkdir`） | [image_gen.py L17](../src/image_gen.py#L17)、[listing.py L12-L15](../src/listing.py#L12-L15) |
 | P2-7 | 文件编码不一致：6 个文件带 UTF-8 BOM，11 个不带（会导致 `ast.parse(字符串)` 失败、工具链噪声） | `llm.py`/`image_gen.py`/`video_gen.py`/`xj.py`/`grok.py`/`yunwugpt2.py` |
-| P2-8 | 部分文件末尾重复粘贴了首行注释（文档头工具产物） | [ziduan.py L353](ziduan.py#L353)、[mapper.py L252](platform_maps/mapper.py#L252)、[capture.py L136](platform_maps/capture.py#L136) 等 |
-| P2-9 | `open(...).read()` 未用 `with`（5 处） | [app.py L449](app.py#L449)、[app.py L1352](app.py#L1352)、[app.py L1414](app.py#L1414)、[app.py L1694](app.py#L1694)、[app.py L1705](app.py#L1705) |
+| P2-8 | 部分文件末尾重复粘贴了首行注释（文档头工具产物） | [ziduan.py L353](../src/ziduan.py#L353)、[mapper.py L252](../src/legacy/mapper.py#L252)、[capture.py L136](../src/platform_maps/capture.py#L136) 等 |
+| P2-9 | `open(...).read()` 未用 `with`（5 处） | [app.py L449](../src/app.py#L449)、[app.py L1352](../src/app.py#L1352)、[app.py L1414](../src/app.py#L1414)、[app.py L1694](../src/app.py#L1694)、[app.py L1705](../src/app.py#L1705) |
 | P2-10 | 提示词无版本号、无快照，改动不可溯源 | `prompt.py` / `prompt_pdd.py` / `prompt_video.py` |
 
 ### 3.4 P3（安全与合规，需产品决策）
 
 | ID | 问题 | 证据 |
 | --- | --- | --- |
-| P3-1 | 商品实拍图**无条件**上传第三方中转服务（ngrok 风格）换取公网 URL，无开关、无大小上限校验、无用户告知 | [llm.py L56-L83](llm.py#L56-L83)（仅在配置了 `PT_IMAGE_RELAY_URL` 时触发；未配置则走 data URL 内联） |
-| P3-2 | 上传图 bytes 全量驻留 `session_state`，无压缩、无上限（`_compress_image` 只作用于"上传后"环节） | [app.py L266-L279](app.py#L266-L279)、[llm.py L24-L53](llm.py#L24-L53) |
-| P3-3 | `platform_maps/capture.py` 直接向仓库目录写入 AI 生成的 JSON，无 schema 校验、无人工确认 | [capture.py L92-L97](platform_maps/capture.py#L92-L97) |
+| P3-1 | 商品实拍图**无条件**上传第三方中转服务（ngrok 风格）换取公网 URL，无开关、无大小上限校验、无用户告知 | [llm.py L56-L83](../src/llm.py#L56-L83)（仅在配置了 `PT_IMAGE_RELAY_URL` 时触发；未配置则走 data URL 内联） |
+| P3-2 | 上传图 bytes 全量驻留 `session_state`，无压缩、无上限（`_compress_image` 只作用于"上传后"环节） | [app.py L266-L279](../src/app.py#L266-L279)、[llm.py L24-L53](../src/llm.py#L24-L53) |
+| P3-3 | `platform_maps/capture.py` 直接向仓库目录写入 AI 生成的 JSON，无 schema 校验、无人工确认 | [capture.py L92-L97](../src/platform_maps/capture.py#L92-L97) |
 
 ---
 
@@ -212,16 +247,16 @@ stage1 人工录入(含 SKU 行 + 实拍图 bytes / 合成图路径)
 
 | ID | 瓶颈 | 当前观测（静态） | 机理 | 优化方向 |
 | --- | --- | --- | --- | --- |
-| B-1 | 生图并发无上限 | 详情图 1 次调用即创建 **12 条线程**并发请求；每色主图再 5 条 | 线程数 = prompt 数（[image_gen.py L247-L259](image_gen.py#L247-L259)） | 引入信号量/线程池，默认上限可配置（建议 3–5），失败退避重试 |
-| B-2 | 每张图独立完整降级链 | 单图最坏路径：云雾 2 次尝试 + grsai 提交 + `_poll` 每 3s 轮询至 300s | [image_gen.py L192-L232](image_gen.py#L192-L232)、[image_gen.py L73-L89](image_gen.py#L73-L89) | 分级超时、单任务总预算、失败快速熔断 |
-| B-3 | 视频轮询串行阻塞 UI | `range(120)` × `sleep(5)`，且两任务串行 query | [app.py L1493-L1513](app.py#L1493-L1513) | 后台任务 + 前端轮询/SSE，任务状态持久化 |
-| B-4 | 每次 rerun 全量扫盘 | 顶部与 stage1 各调 `list_products()`；每读一次解析**全部**存档 JSON | [listing.py L37-L50](listing.py#L37-L50)、[app.py L74](app.py#L74)、[app.py L1602](app.py#L1602) | 目录索引缓存 + `st.cache_data(ttl)`；存档数 O(n) 变 O(1) |
-| B-5 | rerun 重复磁盘/内存拷贝 | 每次渲染 stage2/stage5 都 `open(composite).read()` 全量读图 | [app.py L447-L455](app.py#L447-L455)、[app.py L1350-L1354](app.py#L1350-L1354)、[app.py L1411-L1418](app.py#L1411-L1418) | 缓存图片句柄/路径，按需惰性加载 |
-| B-6 | 控件数随 SKU 线性膨胀 | 每 SKU 行约 **9 个控件**（1 文本 + 3 uploader + 2 按钮 + 3 文本）；10 色 ≈ 90+ 控件，任一次交互全量重绘 | [app.py L240-L364](app.py#L240-L364) | 改用 `st.data_editor` 表格化 + 图片单独面板 |
-| B-7 | 图片中转串行上传 | `_upload_refs` 每张一线程，但**无失败重试、无并发上限**；`_upload_image` 60s 超时 | [image_gen.py L51-L68](image_gen.py#L51-L68) | 池化 + 重试 + 压缩前置（复用 `_compress_image`） |
-| B-8 | 临时文件无回收 | `_save_ref_images` 每次生成写 `/tmp` 且从不删除；`images/` 只增不减 | [app.py L1068-L1083](app.py#L1068-L1083)、[image_gen.py L92-L101](image_gen.py#L92-L101) | 统一工作目录 + 生命周期清理策略 |
-| B-9 | 图片无压缩直传 | `st.file_uploader` 原始 bytes 直存内存与 session | [app.py L262-L279](app.py#L262-L279) | 入库前压缩到目标边长/体积 |
-| B-10 | 无缓存层 | 识图结果、提示词、表单填写结果均不缓存；同参数重复调用重复计费 | [app.py L502-L533](app.py#L502-L533) | 结果指纹缓存（hash(stage1+提示词版本)） |
+| B-1 | 生图并发无上限 | 详情图 1 次调用即创建 **12 条线程**并发请求；每色主图再 5 条 | 线程数 = prompt 数（[image_gen.py L247-L259](../src/image_gen.py#L247-L259)） | 引入信号量/线程池，默认上限可配置（建议 3–5），失败退避重试 |
+| B-2 | 每张图独立完整降级链 | 单图最坏路径：云雾 2 次尝试 + grsai 提交 + `_poll` 每 3s 轮询至 300s | [image_gen.py L192-L232](../src/image_gen.py#L192-L232)、[image_gen.py L73-L89](../src/image_gen.py#L73-L89) | 分级超时、单任务总预算、失败快速熔断 |
+| B-3 | 视频轮询串行阻塞 UI | `range(120)` × `sleep(5)`，且两任务串行 query | [app.py L1493-L1513](../src/app.py#L1493-L1513) | 后台任务 + 前端轮询/SSE，任务状态持久化 |
+| B-4 | 每次 rerun 全量扫盘 | 顶部与 stage1 各调 `list_products()`；每读一次解析**全部**存档 JSON | [listing.py L37-L50](../src/listing.py#L37-L50)、[app.py L74](../src/app.py#L74)、[app.py L1602](../src/app.py#L1602) | 目录索引缓存 + `st.cache_data(ttl)`；存档数 O(n) 变 O(1) |
+| B-5 | rerun 重复磁盘/内存拷贝 | 每次渲染 stage2/stage5 都 `open(composite).read()` 全量读图 | [app.py L447-L455](../src/app.py#L447-L455)、[app.py L1350-L1354](../src/app.py#L1350-L1354)、[app.py L1411-L1418](../src/app.py#L1411-L1418) | 缓存图片句柄/路径，按需惰性加载 |
+| B-6 | 控件数随 SKU 线性膨胀 | 每 SKU 行约 **9 个控件**（1 文本 + 3 uploader + 2 按钮 + 3 文本）；10 色 ≈ 90+ 控件，任一次交互全量重绘 | [app.py L240-L364](../src/app.py#L240-L364) | 改用 `st.data_editor` 表格化 + 图片单独面板 |
+| B-7 | 图片中转串行上传 | `_upload_refs` 每张一线程，但**无失败重试、无并发上限**；`_upload_image` 60s 超时 | [image_gen.py L51-L68](../src/image_gen.py#L51-L68) | 池化 + 重试 + 压缩前置（复用 `_compress_image`） |
+| B-8 | 临时文件无回收 | `_save_ref_images` 每次生成写 `/tmp` 且从不删除；`images/` 只增不减 | [app.py L1068-L1083](../src/app.py#L1068-L1083)、[image_gen.py L92-L101](../src/image_gen.py#L92-L101) | 统一工作目录 + 生命周期清理策略 |
+| B-9 | 图片无压缩直传 | `st.file_uploader` 原始 bytes 直存内存与 session | [app.py L262-L279](../src/app.py#L262-L279) | 入库前压缩到目标边长/体积 |
+| B-10 | 无缓存层 | 识图结果、提示词、表单填写结果均不缓存；同参数重复调用重复计费 | [app.py L502-L533](../src/app.py#L502-L533) | 结果指纹缓存（hash(stage1+提示词版本)） |
 
 ### 4.2 度量采集方法（P1 阶段必须落地为脚本）
 
@@ -394,7 +429,7 @@ PY
 1. 该阶段所有原子任务 `[x]`；
 2. 对应指标项达到目标值（§7.1）；
 3. `pytest` 全绿 + `ruff` 无新增告警 + `python -m py_compile` 通过；
-4. 手工冒烟：`streamlit run app.py` 走通受影响阶段；
+4. 手工冒烟：`streamlit run src/app.py` 走通受影响阶段；
 5. `checklist.md` 逐条给出 **通过 / 失败 / 未验证** 结论（未验证项必须写明原因）；
 6. 变更文件清单 + 剩余风险已在 PR 描述中列出。
 
@@ -454,13 +489,13 @@ PY
 | 服务 | 配置键（`.env`） | 用途 | 备注 |
 | --- | --- | --- | --- |
 | yunwu 文本/视觉 | `YUNWU_API_KEY` `YUNWU_CHAT_BASE_URL` `YUNWU_TEXT_MODEL` | 识图、文案、表单 | 默认模型 `gpt-5.1` |
-| yunwu 图像 | `YUNWU_API_KEY` | `images/generations`、`images/edits`（**URL 硬编码在代码中**） | [image_gen.py L119-L132](image_gen.py#L119-L132) |
+| yunwu 图像 | `YUNWU_API_KEY` | `images/generations`、`images/edits`（**URL 硬编码在代码中**） | [image_gen.py L119-L132](../src/image_gen.py#L119-L132) |
 | 智谱 BigModel 视频 | `ZHIPU_API_KEY` `ZHIPU_BASE_URL` `ZHIPU_VIDEO_MODEL` | **主**视频 provider（CogVideoX，`POST /videos/generations` + `GET /async-result/{id}`） | 2027-01-01 接入；`image_url` 实测接受 base64 data URL，无需图片中转 |
 | yunwu 视频 | `YUNWU_API_KEY` `YUNWU_BASE_URL` `YUNWU_VIDEO_MODEL` | 视频任务（未配智谱 key 时使用） | 轮询 5s × 120 |
 | 火山方舟 Ark 生图 | `ARK_API_KEY` `ARK_IMAGE_BASE_URL` `ARK_IMAGE_MODEL` `ARK_IMAGE_SIZE` | **主**生图 provider（OpenAI 兼容 `POST {base}/images/generations`） | 2027-01-01 接入，`image_gen._call_ark`；参考图走 `image` 字段（形态未验证） |
 | grsai 生图 | `GRSAI_API_KEY` `GRSAI_BASE_URL` | 降级链兜底 | 任务制 + 轮询；key 为空时自动跳过 |
 | 图片中转 | `PT_IMAGE_RELAY_URL` `PT_IMAGE_RELAY_BASE_URL` | 可选：换取公网 URL（未配置时识图/生图走 data URL 内联） | 见 P3-1 |
-| ffmpeg | 系统 PATH | 两段视频拼接 | [app.py L1525-L1531](app.py#L1525-L1531)，无探测与友好报错 |
+| ffmpeg | 系统 PATH | 两段视频拼接 | [app.py L1525-L1531](../src/app.py#L1525-L1531)，无探测与友好报错 |
 
 ### 9.2 技术债看板（滚动更新）
 
@@ -484,7 +519,7 @@ PY
 | 2027-01-01 | **stage5 视频接入智谱 BigModel（CogVideoX）**：`video_gen` 增加智谱分支（配置 `ZHIPU_API_KEY` 时优先，否则保持云雾），`create_video` 走 `POST {ZHIPU_BASE_URL}/videos/generations`（`image_url` 传 base64 内联图）、`query_task` 走 `GET /async-result/{id}`；新增 `_extract_video_url()` 兼容云雾 `video_url` 与智谱 `video_result[].url`；`FINAL_STATUSES` 与进度映射补充 `PROCESSING/SUCCESS/FAIL`。`config.py` 的"带货视频（普通）"必需键改为 `ZHIPU_API_KEY`。新增 `tests/test_video_gen.py`（智谱提交结构/base64 图、查询路径、轮询成功、FAIL 抛错、无智谱 key 时回退云雾、两种响应结构的地址提取）。**真实端到端已验证**：`generate_video()` → 提交 `202701012323089de2ebd5ee084647` → **36.7s** → 下载 `output/videos/video_20270101_232343.mp4`；`ffprobe` 确认 `h264 / 1024×1024 / 5.1s`，894KB（非空壳）。测试 145→**154 passed**，ruff/mypy 绿。未验证：app.py 阶段五的两段拼接（ffmpeg）与并发/限额；CogVideoX 水印参数未调 | INT/QA | 已完成 |
 | 2027-01-01 | **带参考图生图也走内联，不再依赖图片公网中转**：`image_gen._image_to_data_url()` 把本地参考图转 data URL；`_call_ark()` 优先用本地路径内联、无路径才退回公网 URL；`generate_shot_images()` 在 `upload_server` 为空时不再降级成普通生图（仅当既无中转也无 Ark key 才降级）。依据：实测 Ark 接受 `image` 字段为 data URL（HTTP 200 / 8.1s）。**真实端到端已验证**：以首张生成图为参考图、`upload_server=""` 调 `generate_shot_images` → 日志确认走内联 → **14.0s** 出图 `images/1798816630_0_effb2cef.png`（2048×2048，4.8MB，md5 与参考图不同）。测试 142→**145 passed**（新增：本地图内联、路径不可读回退 URL、无中转不降级）。仍未验证：云雾/grsai 的参考图链路（当前配置下被跳过）；`ARK_IMAGE_SIZE` 取 2K 之外的值 | INT/QA | 已完成 |
 
-| 2027-01-02 | **端到端 UI 实测（Playwright 真实浏览器 + 真实 provider，最小消耗口径：1 SKU / 主图1 / 详情图2 / 视频1 段）+ 3 个 P0 闭环**。实测路径与耗时：阶段一录入 ~26s → 阶段二识图 3.2~11.8s、文案 6.7~23.9s → 阶段三表单 3.2s → 阶段四主图 42.2s、详情图 84.5s（2 张并行）→ 阶段五文案 3.7s。**发现并修复**：① BUG-1 保存过上架数据后任意 rerun 整站白屏（[app.py](app.py#L1650) 读 `l['product_name']`，而 `list_listings()` 返回键为 `name`）→ 改用 `l['name']`；② BUG-2 阶段五只认云雾 `completed`，智谱返回 `task_status=SUCCESS` 落进 `FINAL_STATUSES` 被直接标记 done 且不下载 → 新增 `video_gen.SUCCESS_STATUSES`、`extract_video_url` 转公开、状态取值改 `status or task_status`、成功/失败均给出可见提示；③ BUG-3 ffmpeg concat 清单用 `"".join(lines)` 粘成一行（`...seg1.mp4file ...`）→ 实测 `ffmpeg` 必报 `Impossible to open`（rc=254）→ 改 `"\n".join(lines)+"\n"`。**测试**：新增 [tests/test_app_smoke.py](tests/test_app_smoke.py) 3 条（用 `AppTest` 真实执行 `app.py`，覆盖"有上架存档不崩溃""阶段五 SUCCESS 必下载 + concat 清单换行"），154→**158 passed**，ruff/mypy 绿；并做变异验证（把两处修复改回旧写法 → 对应用例立刻红，`assert ('')`），证明断言非空转。**真实链路复验**：智谱任务 `20270102042536ccc859114bd041a0` → `PROCESSING×6 → SUCCESS` → 判定成功 → `download_video` 703KB → concat → `h264 1080×1920 10.2s 1466KB`。**未修复（已记录待办）**：BUG-4 大图内联 Ark 必失败（5MB 图 body≈6.9MB 撞 `_call_ark` 的 10s 连接/写超时；`_save_ref_images` 还把任意字节写成 `.jpg` 且生图链路不压缩参考图，失败后 UI 静默无图——P1-9 在 UI 层坐实）；BUG-5 无第二轴时 `_render_pdd_sku` 用空字符串作 key，`sku_matrix` 里出现 `"": ""`。**未验证**：精品带货（Coze 未配 key）、一键全流程；阶段五 UI 复验最后一轮未见 `video_gen` 提交日志且无异常栈（provider 侧同一时刻单独调用正常），故 UI 层的"成功后下载"由 AppTest + provider 直连双证据支撑 | QA/ARCH | 已修复 P0×3，P1/P2 待办 |
+| 2027-01-02 | **端到端 UI 实测（Playwright 真实浏览器 + 真实 provider，最小消耗口径：1 SKU / 主图1 / 详情图2 / 视频1 段）+ 3 个 P0 闭环**。实测路径与耗时：阶段一录入 ~26s → 阶段二识图 3.2~11.8s、文案 6.7~23.9s → 阶段三表单 3.2s → 阶段四主图 42.2s、详情图 84.5s（2 张并行）→ 阶段五文案 3.7s。**发现并修复**：① BUG-1 保存过上架数据后任意 rerun 整站白屏（[app.py](../src/app.py#L1650) 读 `l['product_name']`，而 `list_listings()` 返回键为 `name`）→ 改用 `l['name']`；② BUG-2 阶段五只认云雾 `completed`，智谱返回 `task_status=SUCCESS` 落进 `FINAL_STATUSES` 被直接标记 done 且不下载 → 新增 `video_gen.SUCCESS_STATUSES`、`extract_video_url` 转公开、状态取值改 `status or task_status`、成功/失败均给出可见提示；③ BUG-3 ffmpeg concat 清单用 `"".join(lines)` 粘成一行（`...seg1.mp4file ...`）→ 实测 `ffmpeg` 必报 `Impossible to open`（rc=254）→ 改 `"\n".join(lines)+"\n"`。**测试**：新增 [tests/test_app_smoke.py](../tests/component/test_app_smoke.py) 3 条（用 `AppTest` 真实执行 `app.py`，覆盖"有上架存档不崩溃""阶段五 SUCCESS 必下载 + concat 清单换行"），154→**158 passed**，ruff/mypy 绿；并做变异验证（把两处修复改回旧写法 → 对应用例立刻红，`assert ('')`），证明断言非空转。**真实链路复验**：智谱任务 `20270102042536ccc859114bd041a0` → `PROCESSING×6 → SUCCESS` → 判定成功 → `download_video` 703KB → concat → `h264 1080×1920 10.2s 1466KB`。**未修复（已记录待办）**：BUG-4 大图内联 Ark 必失败（5MB 图 body≈6.9MB 撞 `_call_ark` 的 10s 连接/写超时；`_save_ref_images` 还把任意字节写成 `.jpg` 且生图链路不压缩参考图，失败后 UI 静默无图——P1-9 在 UI 层坐实）；BUG-5 无第二轴时 `_render_pdd_sku` 用空字符串作 key，`sku_matrix` 里出现 `"": ""`。**未验证**：精品带货（Coze 未配 key）、一键全流程；阶段五 UI 复验最后一轮未见 `video_gen` 提交日志且无异常栈（provider 侧同一时刻单独调用正常），故 UI 层的"成功后下载"由 AppTest + provider 直连双证据支撑 | QA/ARCH | 已修复 P0×3，P1/P2 待办 |
 
 | 2027-01-02 | **测试基线 P6（数据一致性层）发现 8 项真实数据缺陷，全部用 `tests/data_consistency/` 的 `test_已知缺陷_*` 锁定、尚未修复**：① `listing.load_product_base` 遇 `{"stage1": null}` / `sku_rows: null` 直接抛 `AttributeError`/`TypeError`，与 `load_product` 的"缺键补默认"行为不一致；② 它只 `pop("_image_count")`，漏 pop `_sku_image_count`，记录字段渗进内存态；③ `ziduan.load_product` 遇显式 `null` 子结构崩（缺键可恢复、`null` 不可恢复）；④ **BUG-5 影响面扩展**：无第二轴时空键 `"": ""` 会随 `save_listing` 一并写进上架存档 `sku_matrix`；⑤ 双轴展开后 4 行只有 2 个唯一 `sku_code`，破坏平台唯一编码要求；⑥ 库存类型漂移（存档 `int` → 上架存档 `库存` 非字符串）；⑦ `price=89`（int）经 `export_product` 仍为 `int`，与存档 schema 要求字符串冲突；⑧ 同一商品跨秒重复保存产生多份同名存档（仅同秒覆盖），不幂等。其中 ①⑦⑧ 已由 ARCH 独立复现确认（`AttributeError: 'NoneType' object has no attribute 'get'`、`price=89 int`、`product_..._110933.json` + `..._110934.json`） | QA/ARCH | 待修复 |
 

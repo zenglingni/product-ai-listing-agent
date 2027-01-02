@@ -36,7 +36,7 @@ playwright_sync = pytest.importorskip(
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-APP_PY = REPO_ROOT / "app.py"
+APP_PY = REPO_ROOT / "src" / "app.py"  # 2027-01-02 目录重构：入口脚本移入 src/
 VENV_PYTHON = REPO_ROOT / ".venv" / "bin" / "python"
 
 # config.FEATURES 里声明为「必需」的全部键：清空它们即可让「检测到 N 项未配置」横幅出现。
