@@ -306,3 +306,61 @@ python -m compileall -q . -x '(...)'                                → 通过
 | T3-2/T3-4 | 未实施 | 视频轮询仍最长 ≈600s、列表仍全量扫盘 | 排入下一轮 |
 | CI 验证 | **未验证**：本机到 GitHub 无网络（`api.github.com` / `ssh.github.com:443` 均超时） | 无法确认远端绿灯 | 网络恢复后 push 并核对 run 结果 |
 | `ui/` 覆盖率 85%~97% | `pipeline` 85%、`stage1` 86% 相对偏低 | 极端分支缺覆盖 | 随 M-02 拆分同步补用例 |
+
+---
+
+## 10. 并发 / 轮询 / 缓存优化验收（C-1 / C-2 / C-3，2027-01-02）
+
+> 设计依据：[design.md §4](docs/design.md) · 任务：tasks.md C-1~C-3 · 用户决策：主攻可维护性完成后继续这三项
+
+### 10.1 改动与前后对比
+
+| 项 | 改造前 | 改造后 | 判定 |
+| --- | --- | --- | --- |
+| 生图并发（M-09） | 每个 prompt 一条线程，**12 张 = 12 并发**，无上限 | `ThreadPoolExecutor(max_workers=IMAGE_CONCURRENCY)`，默认 **3**，可用环境变量覆盖 | ✅ 达标 |
+| 结果顺序（C-1 副作用风险） | 线程 + 队列下标回填 | 保持不变：仍按 `results[item["index"]]` 回填，**乱序完成也按输入顺序输出** | ✅ 有专测锁定 |
+| 单张失败语义 | 失败 → `None` 占位 | 不变（有专测：只影响失败那一张） | ✅ 未改变 |
+| 视频轮询（M-10） | 硬编码 `5s × 120 次 ≈ 600s` | `config.VIDEO_POLL_INTERVAL / VIDEO_POLL_TIMEOUT`，**默认值不变**；`video_gen.POLL_INTERVAL` 仍是可打桩的模块级变量 | ⚠️ 部分改善（可配置，仍未后台化） |
+| 存档列表 I/O（M-11） | 每次 rerun 全量 `json.loads` | 按 `(路径, st_mtime_ns, size)` 记忆化，写回自动失效、删档自动清条目 | ✅ 达标 |
+
+### 10.2 性能对比（实测，40 份存档）
+
+```text
+旧实现（每次全量解析）      : 1.57 ms
+新实现 · 真冷启动（清缓存）  : 1.75 ms   ← 首次必然要解析，且多了 stat/写缓存，略慢，如实记录
+新实现 · 命中缓存（rerun）   : 0.41 ms
+热路径加速比                : 3.9x（每次省 1.16 ms）
+```
+
+结论口径（避免夸大）：
+- 这是**单次列表解析耗时**的实测，不是端到端时延；40 份存档时收益 ≈1.2ms/次，随存档数线性增长。
+- **生图端到端耗时与 429 下降幅度无法验证**：本机没有真实 provider 流量与生产压测数据，只能证明"并发请求数被压到 ≤3"这一结构性事实。
+
+### 10.3 用例强度（新增 19 条，无一条放宽既有断言）
+
+| 层 | 文件 | 用例 |
+| --- | --- | --- |
+| 集成 | `tests/integration/test_image_concurrency.py` | 峰值并发=1 严格串行、上限=2 不超限且确实并行、乱序完成仍按输入顺序、单张失败不影响其余、默认值来自 config |
+| 单元 | `tests/unit/test_config.py` | 三个常量默认值、`_env_int` 对 "abc"/空白/"0"/负数/合法值/未设置的处理、`video_gen` 打桩点仍有效 |
+| 单元 | `tests/unit/test_product_io.py` | 命中缓存不重复解析、覆盖写回后自动失效、删档清缓存、`clear_index_cache` 强制重读、商品/上架两列表共用缓存互不干扰 |
+| 单元 | `tests/unit/test_sku_matrix.py` | 补 A-4 `_compose_axis2_sku_code` 六个边界（ziduan 覆盖率回到 99%） |
+
+### 10.4 门禁复跑
+
+```
+pytest -q 全量（含覆盖率采集）                                     → 572 passed, 1 skipped, 11 deselected
+coverage report --include=<分母A 10 模块> --fail-under=80          → 99%（971 stmts / 4 miss）
+coverage report --include="app.py,ui/*.py" --fail-under=60        → 90%（1343 stmts / 103 miss）
+ruff check . / mypy / compileall                                  → 全绿
+pytest -m perf                                                     → 11 passed
+```
+
+### 10.5 剩余风险
+
+| 风险 | 说明 | 建议 |
+| --- | --- | --- |
+| 并发上限默认 3 是经验值 | 不同 provider 的限流阈值未知（未验证），3 也可能仍偏激进或过于保守 | 上线后按 429 比例调 `IMAGE_CONCURRENCY`，不在此臆造数值 |
+| 真冷启动略慢 0.18ms | 首帧多了一次 `stat()` 与缓存写入 | 可接受（只发生一次），不为它加特例 |
+| `_JSON_CACHE` 无容量上限 | 条目数 = 存档文件数，量级可控 | 若将来存档上万，改为 LRU |
+| 视频仍阻塞会话 | M-10 只做了参数外置，未后台化（T3-3 不在本轮） | 下一轮评估后台任务化 |
+| CI 未验证 | 本机到 GitHub 仍不通，提交只在本地 | 网络恢复后 push 并核对 run |
