@@ -15,6 +15,7 @@ load_dotenv()
 # 这里只配置一次（basicConfig 在已有 handler 时是空操作，Streamlit 每次 rerun 都安全）。
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+logger = logging.getLogger(__name__)
 
 from llm     import call_llm_json, call_llm_vision_json
 from ziduan  import empty_product, make_sku_row, export_sku_rows, export_product, load_product, build_sku_matrix, OUTPUT_FIELDS, PDD_OUTPUT_FIELDS, CATEGORY_OPTIONS, DEFAULT_STOCK
@@ -141,8 +142,10 @@ def render_stage1():
             try:
                 d = _json.loads(f.read_text(encoding="utf-8"))
                 pdd_cats.append(d.get("category", f.stem))
-            except Exception:
-                pass
+            except Exception as e:
+                # B-4（2027-01-02）：原本是纯 pass，坏文件被静默吞掉；改为留下可追溯的告警，
+                # 但仍跳过该文件——单个类目定义损坏不应让整个阶段一白屏。
+                logger.warning(f"跳过无法解析的类目字段文件 {f.name}: {e}")
 
     if pdd_cats:
         cur_cat = s1.get("target_category", pdd_cats[0])
@@ -322,8 +325,11 @@ def render_stage1():
                                 size="1:1",
                             )
                             for p in tmp_paths:
+                                # B-4（2027-01-02）：原为裸 `except: pass`，既吞掉
+                                # KeyboardInterrupt，也让清理失败无从排查。收窄为 OSError
+                                # 并留 debug 日志：临时文件清理失败不影响主流程。
                                 try: os.unlink(p)
-                                except: pass
+                                except OSError as e: logger.debug(f"清理临时参考图失败 {p}: {e}")
                             if paths and paths[0]:
                                 row["composite"] = paths[0]
                                 st.rerun()
@@ -364,7 +370,9 @@ def render_stage1():
                     pin  = round(max(float(row["price"]) - diff, 0), 2)
                     st.caption(f"拼单价：¥{pin}")
                 except Exception:
-                    pass
+                    # B-4（2027-01-02）：价格没填完是录入过程的常态，不打扰用户；
+                    # 但不再静默丢弃，留 debug 级便于排查"为什么拼单价没显示"。
+                    logger.debug("拼单价预览跳过：当前价格不可解析")
 
         with c6:
             row["stock"] = st.text_input(
@@ -433,6 +441,7 @@ def render_stage1():
             except Exception as e:
                 st.error(str(e))
     with c_next:
+        # 占位列：本阶段右下角留白，保持与上排"保存"按钮的栅格对齐（不是异常吞噬，勿改）。
         pass
     if st.button("下一步：AI 生成详细字段 →", type="primary", use_container_width=True):
         missing = []
@@ -668,8 +677,9 @@ def _get_available_categories(platform_key: str) -> list[str]:
         try:
             data = json.loads(f.read_text(encoding="utf-8"))
             categories.append(data.get("category", f.stem))
-        except Exception:
-            pass
+        except Exception as e:
+            # B-4（2027-01-02）：同"阶段一读取类目列表"，坏文件跳过但必须留痕。
+            logger.warning(f"跳过无法解析的类目字段文件 {f.name}: {e}")
     return categories
 
 

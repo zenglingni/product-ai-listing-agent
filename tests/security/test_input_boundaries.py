@@ -92,11 +92,11 @@ class _FakeResponse:
 # 一、上传体积边界
 # ══════════════════════════════════════════════════════════════
 
-# 纯 pass 异常处理器基线（AGENTS M-05：存量 6 处，目标 0 ⇒ 只许减不许增）。
-PURE_PASS_BASELINE: dict[str, int] = {
-    "app.py": 4,             # P1-6：静默吞掉渲染/保存错误
-    "listing.py": 2,         # P1-6：list_products / list_listings 解析失败即跳过
-}
+# 纯 pass 异常处理器基线（AGENTS M-05：目标 0 ⇒ 只许减不许增）。
+# B-4（2027-01-02）：app.py 3 处（类目字段文件解析、拼单价预览）与 listing.py 2 处
+# （商品/上架存档解析失败）已全部改为"记录告警 + 保留跳过语义"，全局归零。
+# 因此基线收紧为空字典 —— 这是**加强**约束（任何新增纯 pass 立刻失败），不是放宽。
+PURE_PASS_BASELINE: dict[str, int] = {}
 
 
 def test_上传控件均未设置应用层体积上限():

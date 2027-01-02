@@ -6,8 +6,11 @@ listing.py — 商品存档 + 平台上架数据管理
 上架存档：output/listings/{platform}_{category}_{ts}.json （stage3数据）
 """
 import json
+import logging
 from pathlib import Path
 from datetime import datetime
+
+logger = logging.getLogger(__name__)
 
 PRODUCTS_DIR = Path("./output/products")
 LISTINGS_DIR = Path("./output/listings")
@@ -46,8 +49,10 @@ def list_products() -> list[dict]:
                 "path":     str(f),
                 "saved_at": d.get("saved_at", ""),
             })
-        except Exception:
-            pass
+        except Exception as e:
+            # B-4（2027-01-02）：原本是纯 pass，损坏/半截存档会被静默跳过，
+            # 用户只会看到"存档少了一个"却无从排查。改为告警并保留原有"跳过"语义。
+            logger.warning(f"跳过无法解析的商品存档 {f.name}: {e}")
     return result
 
 
@@ -134,8 +139,9 @@ def list_listings(platform: str = "") -> list[dict]:
                 "path":     str(f),
                 "saved_at": d.get("saved_at", ""),
             })
-        except Exception:
-            pass
+        except Exception as e:
+            # B-4（2027-01-02）：同上，上架存档解析失败必须留痕，不许静默吞掉。
+            logger.warning(f"跳过无法解析的上架存档 {f.name}: {e}")
     return result
 
 
