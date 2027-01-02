@@ -741,32 +741,6 @@ def render_stage3():
         _render_pdd(s1, s2, s3, field_map)
 
 
-def _render_capture_new(platform_key: str):
-    """录入新类目：上传截图 → 识图提取字段 → 保存。"""
-    st.subheader("录入新类目")
-    st.caption("上传平台发布商品的表单截图，AI 自动提取字段定义并保存。")
-
-    new_cat = st.text_input("类目全名（如：箱包皮具/女包/男包 > 女包 > 单肩包）",
-                             key="new_cat_name")
-    uploaded = st.file_uploader("上传表单截图", type=["png","jpg","jpeg"],
-                                 key="new_cat_img")
-
-    if uploaded and new_cat:
-        if st.button("🔍 识图提取字段", type="primary"):
-            with st.spinner("识图中..."):
-                try:
-                    from platform_maps.capture import capture_fields_from_image
-                    img_bytes = uploaded.read()
-                    result = capture_fields_from_image(img_bytes, platform_key, new_cat, uploaded.name)
-                    field_count = sum(len(s.get("fields",[])) for s in result.get("sections",[]))
-                    st.success(f"✅ 提取成功！共 {field_count} 个字段，已保存为「{new_cat}」")
-                    st.rerun()
-                except Exception as e:
-                    st.error(f"识图失败：{e}")
-    elif uploaded and not new_cat:
-        st.warning("请先填写类目全名")
-
-
 def _render_pdd(s1, s2, s3, field_map: dict):
     from prompt_pdd import build_pdd_form_prompt, FORM_FILL_SYSTEM_PROMPT
     pdd = s3["pdd"]
