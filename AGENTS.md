@@ -368,11 +368,11 @@ PY
 | ID | 指标 | 定义 | 采集方式 | 当前基线 | 目标 | 责任 |
 | --- | --- | --- | --- | --- | --- | --- |
 | M-01 | 主文件规模 | `app.py` 行数 | `wc -l` | **29**（2027-01-02 B-8 收敛为入口） | ≤ 200 | UI | ✅ 达标 |
-| M-02 | 单函数长度 | 最长函数行数 | AST 统计 | **193**（`ui/pipeline.py:_render_onestep_panel`；拆分前 `render_stage1` 363 行）；45 个函数中 **43 个 ≤120** | ≤ 120 | UI | ❌ 未达标（2 个超标：193 / 122） |
-| M-03 | 单文件规模 | 最大模块行数 | AST 统计 | **358**（`ui/pipeline.py`；拆分前 app.py 1,802 → 28 行） | ≤ 400 | ARCH | ✅ 达标 |
+| M-02 | 单函数长度 | 最长函数行数 | AST 统计 | **120**（`ui/pdd_form.py:_render_form_sections`；拆分前 `render_stage1` 363 行）；**52 个函数全部 ≤120** | ≤ 120 | UI | ✅ 达标 |
+| M-03 | 单文件规模 | 最大模块行数 | AST 统计 | **383**（`ui/pipeline.py`；拆分前 app.py 1,802 → 28 行；全仓无 >400 的文件） | ≤ 400 | ARCH | ✅ 达标 |
 | M-04 | 重复实现 | 中转上传 / SSE 解析 / 视频工作流 份数 | 人工盘点 | **2 / 0 / 0**（Coze 两份已删，原 4 / 2 / 2） | 1 / 1 / 1 | INT |
 | M-05 | 代码卫生 | 未使用 import 数 / 纯 `pass` except 数 / `print` 数 | `ruff` + AST 脚本 | **0 / 0 / 6**（2027-01-02 B-3/B-4：纯 `pass` 5→0、`print` 36→6，剩余 6 处为 `llm.py` 的 `__main__` CLI 输出，非日志） | 0 / 0 / 0（业务路径） | QA | ✅ 达标 |
-| M-06 | 测试覆盖 | 分母 A（逻辑层，10 个模块）行+分支覆盖；分母 B（表现层 `app.py` + `ui/*.py`）单独计分 | `pytest --cov`（CI 门禁） | **分母 A 99%**（930 stmts / 4 miss + 288 branch / 4 partial）/ **分母 B 90%**（1329 stmts / 103 miss + 458 branch / 65 partial；拆分前 app.py 单文件 1,210 stmts / 89%） | 分母 A ≥ 80%，分母 B ≥ 60% | QA | ✅ 达标 |
+| M-06 | 测试覆盖 | 分母 A（逻辑层，10 个模块）行+分支覆盖；分母 B（表现层 `app.py` + `ui/*.py`）单独计分 | `pytest --cov`（CI 门禁） | **分母 A 99%**（930 stmts / 4 miss + 288 branch / 4 partial）/ **分母 B 90%**（1343 stmts / 103 miss + 458 branch / 65 partial；拆分前 app.py 单文件 1,210 stmts / 89%） | 分母 A ≥ 80%，分母 B ≥ 60% | QA | ✅ 达标 |
 | M-07 | 测试数量 | `pytest --collect-only` 计数 | CI | **567**（默认路径 553 passed + perf 11 + e2e 3，e2e 需系统 `python3`；`.venv` 口径 564） | ≥ 40 | QA | ✅ 达标 |
 | M-08 | Streamlit 兼容 | 已移除/弃用 API 调用点 | `grep` + 冒烟 | **0**（阶段 0 已修 3 处） | 0 | UI |
 | M-09 | 生图并发 | 单次生成最大并发线程 | 代码审计 + 运行时打点 | **无上限**（12 张 = 12 线程） | 可配置，默认 3–5 | PERF |
