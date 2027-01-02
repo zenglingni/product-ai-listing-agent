@@ -3,6 +3,10 @@
 
 约束：只依赖 ui.common 与领域/集成层，禁止依赖其他 ui.stageN。
 """
+import os
+import subprocess
+import time
+
 import streamlit as st
 
 import llm
@@ -20,15 +24,12 @@ def render_stage5():
 
 
 def _render_normal_video(s1, s2, s5):
-    import time
-    import subprocess
-    import os as _os
 
     # ── 选图 ──
     st.subheader("选择参考图")
     all_imgs = []
     for row in s1["sku_rows"]:
-        if row.get("composite") and _os.path.exists(row["composite"]):
+        if row.get("composite") and os.path.exists(row["composite"]):
             all_imgs.append({"color": row["color"], "label": f"{row['color']}（合成图）",
                               "bytes": open(row["composite"], "rb").read()})
         elif row.get("images"):
@@ -79,6 +80,25 @@ def _render_normal_video(s1, s2, s5):
 
     # ── 生成视频 ──
     st.subheader("生成带货视频")
+    _render_video_generation(new_selected, s5)
+
+    st.divider()
+    with st.expander("🔍 手动查询任务"):
+        mid = st.text_input("任务ID", key="s5_mid")
+        if st.button("查询", key="s5_q"):
+            if mid:
+                data = video_gen.query_task(mid)
+                st.json(data)
+                if data.get("video_url"):
+                    st.video(data["video_url"])
+
+    if st.button("← 返回图片生成"):
+        st.session_state.stage = 4
+        st.rerun()
+
+
+def _render_video_generation(new_selected, s5):
+    """两段视频的提交、轮询、拼接与结果展示（未生成脚本时）。"""
     if not s5.get("script1"):
         st.info("请先生成口播文案")
     elif not new_selected:
@@ -199,17 +219,3 @@ def _render_normal_video(s1, s2, s5):
                     s5[k] = ""
                 s5["video_status"] = "idle"
                 st.rerun()
-
-    st.divider()
-    with st.expander("🔍 手动查询任务"):
-        mid = st.text_input("任务ID", key="s5_mid")
-        if st.button("查询", key="s5_q"):
-            if mid:
-                data = video_gen.query_task(mid)
-                st.json(data)
-                if data.get("video_url"):
-                    st.video(data["video_url"])
-
-    if st.button("← 返回图片生成"):
-        st.session_state.stage = 4
-        st.rerun()

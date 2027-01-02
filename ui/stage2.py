@@ -4,6 +4,7 @@
 约束：只依赖 ui.common 与领域/集成层，禁止依赖其他 ui.stageN。
 """
 import json
+import os
 
 import streamlit as st
 
@@ -19,11 +20,25 @@ def render_stage2():
     s2 = st.session_state.product["stage2"]
 
     # ── 识图区（有图才显示，优先合成图，其次参考图集）──
-    import os as _os2
+    _render_image_impression(s1, s2)
+
+    st.divider()
+
+    # ── AI 文案生成区 ──
+    _render_ai_actions(s1, s2)
+
+    # ── SKU 汇总（只读展示）──
+    _render_copy_fields(s1, s2)
+
+    _render_stage2_export(s1, s2)
+
+
+def _render_image_impression(s1, s2):
+    """识图区：收集实拍图/合成图、触发 AI 识图、展示分析印象。"""
     all_images = []
     all_filenames = []
     for row in s1["sku_rows"]:
-        if row.get("composite") and _os2.path.exists(row["composite"]):
+        if row.get("composite") and os.path.exists(row["composite"]):
             all_images.append(open(row["composite"], "rb").read())
             all_filenames.append(f"{row['color']}_composite.jpg")
         else:
@@ -74,9 +89,9 @@ def render_stage2():
                 s2["image_impression"] = {}
                 st.rerun()
 
-    st.divider()
 
-    # ── AI 文案生成区 ──
+def _render_ai_actions(s1, s2):
+    """AI 文案生成按钮与最近一次失败原因提示。"""
     if not st.session_state.ai_generated:
         impression = s2.get("image_impression") or None
         has_imp = bool(impression)
@@ -114,7 +129,9 @@ def render_stage2():
         with st.expander("上次生成有解析错误"):
             st.text(st.session_state.ai_raw_error)
 
-    # ── SKU 汇总（只读展示）──
+
+def _render_copy_fields(s1, s2):
+    """文案结果编辑区（标题/卖点/SEO 与图片提示词）。"""
     st.subheader("SKU 汇总")
     sku_display = []
     for row in s1["sku_rows"]:
@@ -197,6 +214,9 @@ def render_stage2():
             st.session_state.stage = 3
             st.rerun()
 
+
+def _render_stage2_export(s1, s2):
+    """阶段二导出面板。"""
     if st.session_state.get("show_export"):
         # 导出时 sku_rows 去掉 images（bytes不可序列化），stock补默认值
         export_data = {

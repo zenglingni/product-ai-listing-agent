@@ -92,6 +92,45 @@ def render_stage4():
     # ══ 主图 ══
     st.subheader("主图生成（按颜色，每色5张）")
 
+    _render_sku_main_images(imp, s1, s2, s4)
+
+    st.divider()
+
+    # ══ 详情图 ══
+    st.subheader(f"详情图生成（12张，比例 {s4['ratio']}）")
+
+    detail = s4["detail_images"]
+    import os as _os4
+    first_row = next(
+        (r for r in s1["sku_rows"]
+         if (r.get("composite") and _os4.path.exists(r["composite"])) or r.get("images")),
+        None
+    )
+
+    c1, c2 = st.columns([3, 5])
+    _render_detail_image_controls(c1, c2, detail, first_row, imp, s1, s2, s4)
+
+    st.divider()
+
+    # ── 底部操作 ──
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        if st.button("← 返回平台适配"):
+            st.session_state.stage = 3
+            st.rerun()
+    with c2:
+        if st.button("下一步：带货视频 →", type="primary"):
+            st.session_state.stage = 5
+            st.rerun()
+    with c3:
+        if st.button("📥 导出完整 JSON", key="s4_export_btn"):
+            st.session_state.show_s4_export = not st.session_state.get("show_s4_export", False)
+
+    _render_stage4_export(detail, s1, s2, s4)
+
+
+def _render_sku_main_images(imp, s1, s2, s4):
+    """每个颜色 SKU 的主图生成与预览（含张数选择与重生成）。"""
     for i, item in enumerate(s4["sku_main_images"]):
         color = item["color"]
         sku_row = next((r for r in s1["sku_rows"] if r["color"] == color), {})
@@ -169,20 +208,9 @@ def render_stage4():
                         item["status"] = "idle"
                         st.rerun()
 
-    st.divider()
 
-    # ══ 详情图 ══
-    st.subheader(f"详情图生成（12张，比例 {s4['ratio']}）")
-
-    detail = s4["detail_images"]
-    import os as _os4
-    first_row = next(
-        (r for r in s1["sku_rows"]
-         if (r.get("composite") and _os4.path.exists(r["composite"])) or r.get("images")),
-        None
-    )
-
-    c1, c2 = st.columns([3, 5])
+def _render_detail_image_controls(c1, c2, detail, first_row, imp, s1, s2, s4):
+    """详情图生成控件区（比例、张数、引擎与生成按钮）。"""
     with c1:
         if first_row:
             btn_label = "▶ 生成详情图" if detail["status"] != "running" else "⏳ 生成中..."
@@ -240,22 +268,9 @@ def render_stage4():
                         except Exception:
                             st.caption(f"图{row_start+j+1}")
 
-    st.divider()
 
-    # ── 底部操作 ──
-    c1, c2, c3 = st.columns(3)
-    with c1:
-        if st.button("← 返回平台适配"):
-            st.session_state.stage = 3
-            st.rerun()
-    with c2:
-        if st.button("下一步：带货视频 →", type="primary"):
-            st.session_state.stage = 5
-            st.rerun()
-    with c3:
-        if st.button("📥 导出完整 JSON", key="s4_export_btn"):
-            st.session_state.show_s4_export = not st.session_state.get("show_s4_export", False)
-
+def _render_stage4_export(detail, s1, s2, s4):
+    """阶段四导出面板。"""
     if st.session_state.get("show_s4_export"):
         s4_export = {
             "ratio":           s4["ratio"],

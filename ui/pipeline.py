@@ -59,6 +59,19 @@ def main():
     _render_config_status()
 
     # ── 存档加载区 ──
+    _render_archive_panel()
+
+    # ── 一键生成区 ──
+    _render_onestep_panel()
+
+    STAGES = ["阶段一：基础字段", "阶段二：AI 详细字段", "阶段三：平台适配", "阶段四：图片生成", "阶段五：带货视频"]
+    cur = st.session_state.stage
+    cols = st.columns(len(STAGES))
+    _render_stage_nav(STAGES, cols, cur)
+
+
+def _render_archive_panel():
+    """侧边栏存档区：商品存档与上架数据的加载/保存/删除入口。"""
     with st.expander("📂 商品存档 / 上架数据", expanded=False):
         tab_prod, tab_listing, tab_export = st.tabs(["📦 商品存档", "📋 上架存档", "💾 导出"])
 
@@ -122,7 +135,9 @@ def main():
                                    file_name="product_data.json", mime="application/json",
                                    key="top_export_btn")
 
-    # ── 一键生成区 ──
+
+def _render_onestep_panel():
+    """一键生成全流程面板（含各阶段勾选与串行执行）。"""
     with st.expander("🚀 一键生成全流程", expanded=False):
         s1 = st.session_state.product["stage1"]
         s2 = st.session_state.product["stage2"]
@@ -315,9 +330,9 @@ def main():
                 else:
                     status.success("✅ 全流程完成！点击导航栏查看各阶段结果")
 
-    STAGES = ["阶段一：基础字段", "阶段二：AI 详细字段", "阶段三：平台适配", "阶段四：图片生成", "阶段五：带货视频"]
-    cur = st.session_state.stage
-    cols = st.columns(len(STAGES))
+
+def _render_stage_nav(STAGES, cols, cur):
+    """底部五阶段进度条与回退按钮。"""
     for i, (col, label) in enumerate(zip(cols, STAGES)):
         n = i + 1
         if n == cur:
