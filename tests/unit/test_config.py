@@ -100,7 +100,7 @@ def test_env_int_非法值与越界回落默认(monkeypatch):
 
     验证点（C-1/C-2）：配置读取必须"永不抛异常"——AI 模块在 import 时取这些值，
              一旦因为脏环境变量崩溃，整个应用起不来（与 config 非阻断的设计边界一致）。
-             低于下限（1）时抬到下限，非法值回落默认。
+             非法值回落默认；越界（如 0）同样回落默认（不抬到下限，避免把笔误静默改成另一种行为）。
 
     预期结果：见断言。
     """
@@ -111,16 +111,33 @@ def test_env_int_非法值与越界回落默认(monkeypatch):
     assert config._env_int("__PROBE__", 3) == 3, "空白必须回落默认"
 
     monkeypatch.setenv("__PROBE__", "0")
-    assert config._env_int("__PROBE__", 3) == 3, "小于下限必须抬到下限"
+    assert config._env_int("__PROBE__", 3) == 3, "越界（0）必须回落默认"
 
     monkeypatch.setenv("__PROBE__", "-5")
-    assert config._env_int("__PROBE__", 3) == 3, "负数必须抬到下限"
+    assert config._env_int("__PROBE__", 3) == 3, "负数必须回落默认"
 
     monkeypatch.setenv("__PROBE__", "7")
     assert config._env_int("__PROBE__", 3) == 7, "合法值必须原样生效"
 
     monkeypatch.delenv("__PROBE__")
     assert config._env_int("__PROBE__", 3) == 3, "未设置时用默认值"
+
+
+def test_存档缓存上限默认512且可被环境变量覆盖(monkeypatch):
+    """测试场景：C-5 新增的索引缓存容量上限。
+
+    验证点：`config.INDEX_CACHE_MAX` 默认 512（改造前缓存无上限，等同无限增长）；
+             该常量在 import 时求值，因此用 `_env_int` 同款机制验证"环境变量可覆盖"。
+
+    预期结果：默认值为 512；把同名环境变量设为 64 时，同一读取机制返回 64。
+    """
+    assert config.INDEX_CACHE_MAX == 512, "缓存上限默认值必须是 512"
+
+    monkeypatch.setenv("INDEX_CACHE_MAX", "64")
+    assert config._env_int("INDEX_CACHE_MAX", 512) == 64, "环境变量必须可覆盖默认值"
+
+    monkeypatch.setenv("INDEX_CACHE_MAX", "abc")
+    assert config._env_int("INDEX_CACHE_MAX", 512) == 512, "非法值必须回落默认"
 
 
 def test_视频轮询参数来自配置且仍可打桩(monkeypatch):

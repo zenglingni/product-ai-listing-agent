@@ -7,8 +7,11 @@ listing.py — 商品存档 + 平台上架数据管理
 """
 import json
 import logging
+from collections import OrderedDict
 from pathlib import Path
 from datetime import datetime
+
+import config as _config
 
 logger = logging.getLogger(__name__)
 
@@ -17,18 +20,40 @@ LISTINGS_DIR = Path("./output/listings")
 PRODUCTS_DIR.mkdir(parents=True, exist_ok=True)
 LISTINGS_DIR.mkdir(parents=True, exist_ok=True)
 
-# ── 存档目录索引缓存（C-3 / T3-4，2027-01-02）────────────────────
+# ── 存档目录索引缓存（C-3 / T3-4，2027-01-02；C-5 加上限，2027-01-02）────────
 # `list_products` / `list_listings` 在 Streamlit 每次 rerun 都会执行一遍，
 # 旧实现每次都把目录下所有存档 JSON 全量 `json.loads` 一遍；存档一多，这一步
 # 就成了每次交互的固定开销（M-11 记录在案）。
 # 这里按「文件路径 → (mtime_ns, size) → 解析结果」做记忆化：文件没变就直接复用。
 # 之所以用 mtime_ns 而不是秒级 mtime：同秒覆盖保存（A-5 采纳的行为）也必须被识别为变更。
-_JSON_CACHE: dict[str, tuple[tuple[int, int], dict]] = {}
+#
+# C-5：缓存不能再无限增长。每条缓存保存的是**整个解析后的 dict**，条目数等于被访问过的
+# 存档数，所以内存随"存档数量 × 单个存档体积"一起涨。改为有上限的 LRU：
+# 命中即提升为最近使用，超出 `INDEX_CACHE_MAX` 时淘汰最久未使用的条目。
+# 换出只是丢掉副本，下次访问会重新解析（结果不变，只是慢一次），因此不影响正确性。
+_JSON_CACHE: OrderedDict[str, tuple[tuple[int, int], dict]] = OrderedDict()
+
+# 容量上限：默认 512（足够覆盖常见存档规模），可用 INDEX_CACHE_MAX 覆盖。
+# 作为模块级变量暴露是刻意的 —— 测试可 monkeypatch 成 2/3 来验证淘汰顺序，
+# 因此所有读写都必须在**调用时**读它，不能固化进默认参数。
+INDEX_CACHE_MAX = _config.INDEX_CACHE_MAX
 
 
 def clear_index_cache() -> None:
     """清空存档索引缓存（测试用，或需要强制重读磁盘时调用）。"""
     _JSON_CACHE.clear()
+
+
+def _remember(cache_key: str, fingerprint: tuple[int, int], data: dict) -> None:
+    """写入缓存，并按 LRU 淘汰超出上限的最久未用条目。
+
+    淘汰只丢副本、不丢正确性：被淘汰文件下次访问会重新解析并按当下的 mtime/size 建条目。
+    """
+    _JSON_CACHE[cache_key] = (fingerprint, data)
+    _JSON_CACHE.move_to_end(cache_key)
+    limit = max(1, INDEX_CACHE_MAX)          # 调用时读模块级变量，便于打桩
+    while len(_JSON_CACHE) > limit:
+        _JSON_CACHE.popitem(last=False)      # last=False：弹出最久未使用的一端
 
 
 def _load_json_cached(path: Path) -> dict:
@@ -42,17 +67,23 @@ def _load_json_cached(path: Path) -> dict:
     fingerprint = (stat.st_mtime_ns, stat.st_size)
     cached = _JSON_CACHE.get(cache_key)
     if cached is not None and cached[0] == fingerprint:
+        _JSON_CACHE.move_to_end(cache_key)   # C-5：命中即刷新"最近使用"次序
         return cached[1]
     data = json.loads(path.read_text(encoding="utf-8"))
-    _JSON_CACHE[cache_key] = (fingerprint, data)
+    _remember(cache_key, fingerprint, data)
     return data
 
 
 def _prune_cache(directory: Path, seen: set[str]) -> None:
-    """丢弃已不存在文件的缓存条目，避免缓存随"删档/改名"无限增长。"""
-    prefix = str(directory)
-    for key in [k for k in _JSON_CACHE if k.startswith(prefix) and k not in seen]:
+    """丢弃已不存在文件的缓存条目，避免缓存随"删档/改名"无限增长。
+
+    C-5：归属判断改为 `Path(key).parent == directory` 精确比较，不再用字符串前缀。
+    前缀比较会把互为前缀的目录混在一起（`output/products` 与 `output/products_bak`），
+    导致清理 A 目录时误删 B 目录的条目 —— 表现为"另一个列表莫名重新解析"。
+    """
+    for key in [k for k in _JSON_CACHE if Path(k).parent == directory and k not in seen]:
         del _JSON_CACHE[key]
+
 
 
 # ── 商品存档 ──────────────────────────────────────────────────

@@ -44,6 +44,11 @@ IMAGE_CONCURRENCY = _env_int("IMAGE_CONCURRENCY", 3)
 VIDEO_POLL_INTERVAL = _env_int("VIDEO_POLL_INTERVAL", 5)
 VIDEO_POLL_TIMEOUT = _env_int("VIDEO_POLL_TIMEOUT", 120)
 
+# 存档列表索引缓存的 LRU 条目上限（C-5，2027-01-02）。
+# 缓存的是解析后的 dict，条目数=被访问过的存档数，故必须设上限；512 足以覆盖常见
+# 存档规模，超出后淘汰最久未用条目（丢的只是副本，下次访问重新解析，结果不变）。
+INDEX_CACHE_MAX = _env_int("INDEX_CACHE_MAX", 512)
+
 # 功能分组 → 必需环境变量。键的顺序即展示顺序。
 FEATURES = {
     "AI 文案与识图": {

@@ -669,3 +669,119 @@ def test_上架存档列表与商品列表共用缓存互不干扰(tmp_path, mon
     # 再各来一次：全部命中缓存
     assert [r["name"] for r in listing.list_products()] == ["商品A"]
     assert [r["name"] for r in listing.list_listings()] == ["商品A"]
+
+
+# ── C-5：索引缓存的容量上限（LRU，2027-01-02）──────────────────
+def test_缓存条目数不超过上限并淘汰最久未用(tmp_path, monkeypatch):
+    """测试场景：把上限打桩为 2，依次访问 3 份不同的存档。
+
+    验证点（C-5）：缓存条目数必须被压在上限内，且被淘汰的是最久未使用的那条
+             （`list_products` 按文件名倒序遍历，最后写入的 a 应保留，最先写入的 c 应被挤出）。
+
+    预期结果：len(_JSON_CACHE) == 2，且 c 不在缓存、a 与 b 仍在。
+    """
+    monkeypatch.setattr(listing, "PRODUCTS_DIR", tmp_path)
+    monkeypatch.setattr(listing, "INDEX_CACHE_MAX", 2)
+    listing.clear_index_cache()
+    paths = {n: _write_archive(tmp_path, f"product_{n}.json", n.upper()) for n in "abc"}
+
+    listing.list_products()
+
+    assert len(listing._JSON_CACHE) == 2, f"缓存未受上限约束：{len(listing._JSON_CACHE)} 条"
+    assert str(paths["c"]) not in listing._JSON_CACHE, "最久未使用的 c 未被淘汰"
+    assert str(paths["a"]) in listing._JSON_CACHE
+    assert str(paths["b"]) in listing._JSON_CACHE
+
+
+def test_缓存命中会刷新最近使用次序(tmp_path, monkeypatch):
+    """测试场景：上限 2，访问顺序 a → b → a（命中）→ c（触发淘汰）。
+
+    验证点（C-5）：这是 LRU 而不是 FIFO —— a 因被再次命中而变"热"，
+             要淘汰的应是 b，不能按插入顺序把 a 挤掉。
+
+    预期结果：c 写入后淘汰 b，a 仍在缓存。
+    """
+    monkeypatch.setattr(listing, "PRODUCTS_DIR", tmp_path)
+    monkeypatch.setattr(listing, "INDEX_CACHE_MAX", 2)
+    listing.clear_index_cache()
+    paths = {n: _write_archive(tmp_path, f"product_{n}.json", n.upper()) for n in "abc"}
+
+    listing._load_json_cached(paths["a"])
+    listing._load_json_cached(paths["b"])
+    listing._load_json_cached(paths["a"])      # 命中，a 应变为最近使用
+    listing._load_json_cached(paths["c"])      # 超限，应淘汰 b
+
+    assert str(paths["b"]) not in listing._JSON_CACHE, "命中的 a 仍被淘汰，说明实现是 FIFO 而非 LRU"
+    assert str(paths["a"]) in listing._JSON_CACHE
+    assert str(paths["c"]) in listing._JSON_CACHE
+
+
+def test_被淘汰的存档再次访问仍返回正确内容(tmp_path, monkeypatch):
+    """测试场景：上限 1，访问 a → b（a 被淘汰）→ 再访问 a。
+
+    验证点（C-5）：淘汰只丢副本，不能丢正确性；重新访问必须重新解析并返回正确内容。
+
+    预期结果：三次访问的结果都正确，且 json.loads 共被调用 3 次（第 3 次是重新解析）。
+    """
+    monkeypatch.setattr(listing, "PRODUCTS_DIR", tmp_path)
+    monkeypatch.setattr(listing, "INDEX_CACHE_MAX", 1)
+    listing.clear_index_cache()
+    a = _write_archive(tmp_path, "product_a.json", "A")
+    b = _write_archive(tmp_path, "product_b.json", "B")
+
+    calls = {"n": 0}
+    real_loads = json.loads
+
+    def counting_loads(text, *args, **kwargs):
+        calls["n"] += 1
+        return real_loads(text, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", counting_loads)
+
+    assert listing._load_json_cached(a)["stage1"]["name_zh"] == "A"
+    assert listing._load_json_cached(b)["stage1"]["name_zh"] == "B"
+    assert str(a) not in listing._JSON_CACHE, "上限为 1 时 a 应已被淘汰"
+    assert listing._load_json_cached(a)["stage1"]["name_zh"] == "A", "被淘汰后重读内容不正确"
+    assert calls["n"] == 3, f"淘汰后未重新解析（解析次数 {calls['n']}）"
+
+
+def test_兄弟目录名互为前缀时缓存互不误删(tmp_path, monkeypatch):
+    """测试场景：两个目录名互为前缀（products 与 products_bak），各自缓存一条。
+
+    验证点（C-5）：清理归属用 `Path(key).parent == directory` 精确比较。
+             旧实现用字符串前缀判断，清理 products 时会把 products_bak 的条目一起删掉
+             （表现为另一个列表莫名重新解析）。
+
+    预期结果：列举 products 后，products_bak 的缓存条目仍在。
+    """
+    products_dir = tmp_path / "products"
+    bak_dir = tmp_path / "products_bak"
+    products_dir.mkdir()
+    bak_dir.mkdir()
+    monkeypatch.setattr(listing, "PRODUCTS_DIR", products_dir)
+    listing.clear_index_cache()
+    _write_archive(products_dir, "product_a.json", "A")
+    # products_bak 里的文件不进 products 目录的 seen 集合，前缀比较会把它误删
+    _write_archive(bak_dir, "product_b.json", "B")
+    listing._load_json_cached(bak_dir / "product_b.json")
+
+    listing.list_products()
+
+    assert str(bak_dir / "product_b.json") in listing._JSON_CACHE, "兄弟目录条目被误删"
+    assert str(products_dir / "product_a.json") in listing._JSON_CACHE
+
+
+def test_缓存上限取自配置模块():
+    """测试场景：不设置任何环境变量时，`listing` 的缓存上限取值来源。
+
+    验证点（C-5）：`listing.INDEX_CACHE_MAX` 必须是 `config.INDEX_CACHE_MAX` 的取值快照，
+             且为正整数（改造前等同无限，此处必须有确定上限）。
+             默认值 512 与环境变量覆盖在 tests/unit/test_config.py 中验证。
+
+    预期结果：两者相等且 ≥ 1。
+    """
+    import config
+
+    assert listing.INDEX_CACHE_MAX == config.INDEX_CACHE_MAX
+    assert isinstance(listing.INDEX_CACHE_MAX, int) and listing.INDEX_CACHE_MAX >= 1
+
