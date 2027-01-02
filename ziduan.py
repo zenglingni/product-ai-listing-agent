@@ -189,6 +189,27 @@ def make_sku_row(axis1_val: str = "", sku_prefix: str = "") -> dict:
     }
 
 
+def _compose_axis2_sku_code(base_code, axis2_value) -> str:
+    """
+    双轴展开时给货号追加第二轴后缀，保证同一颜色下多个规格的编码唯一（A-4，2027-01-02）。
+
+    背景：平台侧要求 SKU 编码唯一。修复前 `build_sku_matrix` 把源行货号原样复制给
+    每个第二轴取值，2 色 × 2 尺码会得到 4 行但只有 2 个编码，上架会被拒。
+
+    规则：
+    - 基码与第二轴都非空 → `{基码}-{第二轴}`（如 BAG-BLK-S）；
+    - 基码为空 → 保持空串（不凭空造出 "-S" 这种脏码，货号仍需用户自己填）；
+    - 第二轴为空/空白 → 保持基码（不产生尾随短横线）。
+    """
+    base = "" if base_code is None else str(base_code).strip()
+    axis2 = "" if axis2_value is None else str(axis2_value).strip()
+    if not base:
+        return ""
+    if not axis2:
+        return base
+    return f"{base}-{axis2}"
+
+
 def build_sku_matrix(s1: dict) -> list[dict]:
     """
     根据 sku_rows（第一轴）× sku_axis2_values（第二轴）生成完整SKU矩阵。
@@ -233,7 +254,8 @@ def build_sku_matrix(s1: dict) -> list[dict]:
                 matrix.append({
                     "axis1":     row.get("color", ""),
                     "axis2":     a2,
-                    "sku_code":  row.get("sku_code", ""),
+                    # A-4：追加第二轴后缀，保证 4 行货号两两不同
+                    "sku_code":  _compose_axis2_sku_code(row.get("sku_code", ""), a2),
                     "price":     price_str,
                     "pin_price": pin_price,
                     "stock":     row.get("stock", "") or str(DEFAULT_STOCK),

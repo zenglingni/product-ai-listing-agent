@@ -277,16 +277,17 @@ def test_幂等_同秒连续保存三次只落一个文件且内容逐字节相�
     assert read_json(paths[0])["stage1"]["sku_rows"][0]["stock"] == 12
 
 
-def test_已知缺陷_跨秒重复保存产生同名重复存档(archive_dirs, clock, product_factory, read_json):
+def test_已知限制_跨秒重复保存会产生多份同名存档(archive_dirs, clock, product_factory, read_json):
     """测试场景：同一 product 在 3 个不同秒各保存一次（模拟用户反复点保存）。
 
-    验证点：**缺陷记录**——存档文件名只带秒级时间戳且无内容去重，
-             每次跨秒保存都会新增一份内容相同的存档，`list_products` 因而出现
-             多条同名记录（AGENTS §9.2 已登记存档链路信息有损/无迁移机制；
-             本条建议登记到 P1-10 相关债项）。
+    验证点（2027-01-02 A-5 决策后的**已知限制**）：本次采纳"同秒覆盖"方案，
+             只保证同一秒内重复保存不产生副本；跨秒重复保存仍会各留一份同名存档，
+             `list_products` 因而出现多条同名记录。要真正幂等需改文件命名规则
+             （内容指纹去重），属下一轮独立任务。
 
     预期结果：落盘 3 个文件、`list_products` 返回 3 条同名记录、三份内容除
-             `saved_at` 外完全相同。这是现状而非期望行为。
+             `saved_at` 外完全相同 —— 断言与决策前一字未改，只是把"缺陷"
+             重新定性为"已决策接受的行为"。
     """
     product = product_factory()
     paths = []

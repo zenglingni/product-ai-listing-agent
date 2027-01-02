@@ -342,6 +342,31 @@ def test_已修复_价格为数字时落盘归一化为字符串():
     assert matrix_row["pin_price"] == "88.0", "拼单价计算走 float 分支，结果仍是字符串"
 
 
+def test_同秒内重复保存覆盖同一文件而非新增(archive_dirs, clock, product_factory, read_json):
+    """测试场景：同一秒内对同一商品连点两次保存（用户最常见的手抖场景）。
+
+    验证点（A-5 决策"同秒覆盖"，2027-01-02）：存档文件名精确到秒，同秒的第二次保存
+             会写到同一路径，因此**只应存在 1 个文件**，且内容为最后一次的结果。
+             这是本次明确采纳的幂等边界：跨秒仍会产生多份（见
+             `test_已知限制_跨秒重复保存会产生多份同名存档`）。
+
+    预期结果：目录里只有 1 个 product_*.json；读回的名称是第二次写入的"第二次保存"。
+    """
+    product = product_factory()
+    clock.step = 0
+    first = listing.save_product(product)
+
+    # 注意：文件名里带商品名，改 name_zh 会换文件，反而测不到"覆盖"；
+    # 因此用别的字段承载"第二次写入的内容"。
+    product["stage2"]["title_zh"] = "第二次保存"
+    clock.step = 0                      # 关键：停留在同一秒
+    second = listing.save_product(product)
+
+    assert first == second, "同秒保存必须落在同一路径（覆盖），而不是新增文件"
+    assert len(list(archive_dirs[0].glob("product_*.json"))) == 1
+    assert read_json(second)["stage2"]["title_zh"] == "第二次保存"
+
+
 def test_已修复_读回旧存档时数字价格被还原为字符串(archive_dirs, clock, read_json):
     """测试场景：旧存档里 SKU 行 price 是数字（A-1 修复前落盘的历史数据）。
 

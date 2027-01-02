@@ -29,10 +29,15 @@ from ziduan import (
 BUG5_DIRTY_KEY = ""
 
 
-def _row(color: str, price: str, stock: str) -> dict:
-    """造一行内存态 SKU（货号由 make_sku_row 按 COLORS 映射自动生成）。"""
+def _row(color: str, price: str, stock: str, sku_code: str | None = None) -> dict:
+    """造一行内存态 SKU（货号默认由 make_sku_row 按 COLORS 映射自动生成）。
+
+    `sku_code` 显式传空串可模拟"用户没填货号"（A-4 边界用例）。
+    """
     row = make_sku_row(color, "BAG")
     row.update({"price": price, "stock": stock, "composite": f"/tmp/ref/{color}.jpg"})
+    if sku_code is not None:
+        row["sku_code"] = sku_code
     return row
 
 
@@ -112,13 +117,13 @@ def test_双轴多值_每个单元格的取值来自对应的源SKU行():
              for m in build_sku_matrix(s1)]
 
     assert cells == [
-        ("黑色", "S", "BAG-BLK", "100.00", "98.0", "12"),
-        ("黑色", "M", "BAG-BLK", "100.00", "98.0", "12"),
-        ("白色", "S", "BAG-WHT", "88.00", "86.0", "0"),
-        ("白色", "M", "BAG-WHT", "88.00", "86.0", "0"),
-        ("红色", "S", "BAG-RED", "50.50", "48.5", str(DEFAULT_STOCK)),
-        ("红色", "M", "BAG-RED", "50.50", "48.5", str(DEFAULT_STOCK)),
-    ], "库存 0 与空串必须区分：0 保留 \"0\"，空串回落默认库存"
+        ("黑色", "S", "BAG-BLK-S", "100.00", "98.0", "12"),
+        ("黑色", "M", "BAG-BLK-M", "100.00", "98.0", "12"),
+        ("白色", "S", "BAG-WHT-S", "88.00", "86.0", "0"),
+        ("白色", "M", "BAG-WHT-M", "88.00", "86.0", "0"),
+        ("红色", "S", "BAG-RED-S", "50.50", "48.5", str(DEFAULT_STOCK)),
+        ("红色", "M", "BAG-RED-M", "50.50", "48.5", str(DEFAULT_STOCK)),
+    ], "库存 0 与空串必须区分：0 保留 \"0\"，空串回落默认库存；货号按第二轴追加后缀（A-4）"
 
 
 def test_轴2配置漂移_第二轴名字与取值不一致时按取值决定行数():
@@ -143,16 +148,14 @@ def test_轴2配置漂移_第二轴名字与取值不一致时按取值决定行
         assert [m["axis2"] for m in matrix] == expected_axis2, f"配置 {override} 的轴2取值不符"
 
 
-def test_已知缺陷_双轴展开后同一颜色多个尺寸共享同一货号():
+def test_已修复_双轴展开后每个规格都有唯一货号():
     """测试场景：2 个颜色 × 2 个尺码展开成 4 行。
 
-    验证点：**缺陷记录（L6 新发现，AGENTS 暂无编号，建议登记）**——
-             `build_sku_matrix` 只把源行的 `sku_code` 原样复制给每个尺寸，
-             不追加尺寸后缀，因此 4 行里只有 2 个不同货号。
-             平台侧要求 SKU 编码唯一，用户若不手工改货号，上架会因重复编码被拒。
+    验证点（A-4 修复后）：`build_sku_matrix` 在双轴分支给货号追加第二轴后缀，
+             保证 4 行货号两两不同 —— 平台侧要求 SKU 编码唯一，货号重复会被拒。
+             修复前只把源行货号原样复制给每个尺寸，4 行只有 2 个不同编码。
 
-    预期结果：4 行货号去重后只剩 2 个；同一颜色的 S/M 货号字符串完全相同。
-    这是现状而非期望行为，修复（追加尺寸后缀）需另开任务并同步 UI 默认值。
+    预期结果：货号依次为 BAG-BLK-S / BAG-BLK-M / BAG-WHT-S / BAG-WHT-M，去重后 4 个。
     """
     s1 = {
         "sku_rows": [_row("黑色", "100.00", "12"), _row("白色", "100.00", "12")],
@@ -165,8 +168,25 @@ def test_已知缺陷_双轴展开后同一颜色多个尺寸共享同一货号(
     codes = [m["sku_code"] for m in matrix]
 
     assert len(codes) == 4
-    assert codes == ["BAG-BLK", "BAG-BLK", "BAG-WHT", "BAG-WHT"]
-    assert len(set(codes)) == 2, "缺陷：货号不按第二轴去重，唯一编码数 << 行数"
+    assert codes == ["BAG-BLK-S", "BAG-BLK-M", "BAG-WHT-S", "BAG-WHT-M"]
+    assert len(set(codes)) == 4, "货号必须按第二轴唯一，否则平台上架会因重复编码被拒"
+
+
+def test_双轴_货号为空时不凭空拼接后缀():
+    """测试场景：用户没填货号（sku_code 为空）但有第二轴。
+
+    验证点（A-4 边界）：基码为空时不得拼出 "-S" 这种脏码，也不得在同一行内出现空后缀拼接。
+
+    预期结果：4 行货号全为空字符串。
+    """
+    s1 = {
+        "sku_rows": [_row("黑色", "100.00", "12", sku_code=""),
+                     _row("白色", "100.00", "12", sku_code="")],
+        "sku_axis2_name": "尺寸",
+        "sku_axis2_values": ["S", "M"],
+        "pin_price_diff": "1",
+    }
+    assert [m["sku_code"] for m in build_sku_matrix(s1)] == ["", "", "", ""]
 
 
 # ══════════════════════════════════════════════
