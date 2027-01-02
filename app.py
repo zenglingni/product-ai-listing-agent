@@ -11,7 +11,6 @@
 `AppTest.from_file("app.py")` 驱动，文件路径属于对外契约，不得变更。
 """
 import logging
-import os
 
 from dotenv import load_dotenv
 
