@@ -290,21 +290,22 @@
 
 | 项 | 实测 | 结论 |
 | --- | --- | --- |
-| 分母 A 行+分支覆盖 | **98%**（1110 stmts / 23 miss / 360 branch / 3 partial） | C-1 ≥80%、C-2 ≥70% 达标 |
+| 分母 A 行+分支覆盖 | **98%**（1129 stmts / 23 miss / 364 branch / 3 partial） | C-1 ≥80%、C-2 ≥70% 达标 |
 | `app.py` 覆盖 | **92%** 行（1293/106）；带分支同源数据 **90%**（门禁用此口径） | C-4 ≥60% 达标 |
 | 核心模块（C-3） | `ziduan`/`listing`/`video_gen`/`config` 均 **100%** | 达标 |
-| 用例总数（C-6） | **586**（默认 572 passed + perf 11 + e2e 3）；默认路径 `572 passed, 1 skipped, 11 deselected` | 达标（≥240） |
+| 用例总数（C-6） | **588**（默认 574 passed + perf 11 + e2e 3）；默认路径 `574 passed, 1 skipped, 11 deselected` | 达标（≥240） |
 | 全量时长（C-8） | **33.02s**（`time -p` real 33.56s） | 达标（≤120s） |
 | Flaky 率（C-9） | 连续 **10 次**全量，10/10 `572 passed`，**0 失败** | 达标 |
 | 离线（C-10） | `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY=127.0.0.1:9`（关闭端口）下仍 572 passed（35.54s） | 达标 |
-| 分层用例数 | 单元 163 / 组件 73 / 集成 162 / 契约 101 / E2E 3 / 数据一致性 51 / 性能 11 / 安全 22 | 见 C-7 偏离 |
+| 分层用例数 | 单元 163 / 组件 73 / 集成 162 / 契约 101 / E2E 3 / 数据一致性 51 / 性能 11 / 安全 24 | 见 C-7 偏离 |
 | 覆盖率门禁（C-13） | CI 由一条 step 完成：`pytest --cov=… --cov=app --cov-branch --cov-report=` → `coverage report --include=<分母A> --fail-under=80` → `coverage report --include=app.py --fail-under=60` | 达标 |
 
 **门禁双向验证**（本地实测）：正常阈值下 `pytest exit 0` / gateA `exit 0` / gateB `exit 0`；把阈值抬到 `--fail-under=101`（分母 A）与 `--fail-under=99`（app.py）后分别 `exit 1` / `exit 2`，证明门禁不是空转。阈值取**计划目标值 80/60**（而非实测 98/90），避免门禁随基线漂移而变脆。
 
-**未达标 2 项（未下调阈值，待人工决策）**
+**未达标 1 项（未下调阈值，待人工决策）**
 1. **C-7 分层配比**：按 P10 决策统一口径（单元 = `unit` + `contract`；集成 = `integration` + `data_consistency`；组件/E2E = `component` + `e2e`，用例未动）后为 单元 264 : 集成 213 : 组件/E2E 76 = **3.5 : 2.8 : 1**，目标 6 : 3 : 1，**仍未达标**。等比折算补齐需单元 +192、集成 +15；补用例或改写目标需再决策。
-2. **C-11 安全高危项**：目标 0 High，实测 **3 项已复现**（platform 参数路径穿越写穿目录、反斜杠未中性化、300 字符类目名抛裸 `OSError`），均为"只测不改业务代码"纪律下固化、归属 T5-3。
+
+**P10 之后的修复**：P7 的 3 项安全高危（`platform` 参数路径穿越 / 反斜杠未中性化 / 超长类目名抛裸 `OSError`）已修复 —— 新增 `ziduan.safe_filename_segment()` 并在三处落盘点统一使用，`tests/security/` 对应用例由"锁定缺陷"翻转为"断言已修复"，572 → **574 passed**。**C-11 由失败转为通过**（0 High）。详见仓库根目录 [checklist.md](../checklist.md) §8。
 
 **交付**：仓库根目录 `checklist.md`（P0–P10 逐条 通过/失败/未验证 + C-1~C-13 实测值 + 剩余风险）。
 

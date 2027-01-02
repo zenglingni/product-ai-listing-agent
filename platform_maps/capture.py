@@ -12,6 +12,8 @@ platform_maps/capture.py
 import json
 from pathlib import Path
 
+from ziduan import safe_filename_segment
+
 # 字段定义存储根目录
 MAPS_DIR = Path(__file__).parent
 
@@ -89,8 +91,8 @@ def capture_fields_from_image(
     from datetime import date
     data["captured_at"] = str(date.today())
 
-    # 保存到本地
-    save_path = MAPS_DIR / platform / f"{_category_to_filename(category)}.json"
+    # 保存到本地（platform 是用户/外部输入，必须先中性化为单段目录名，P7）
+    save_path = MAPS_DIR / safe_filename_segment(platform, "未知平台", 40) / f"{_category_to_filename(category)}.json"
     save_path.parent.mkdir(parents=True, exist_ok=True)
     save_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -98,8 +100,14 @@ def capture_fields_from_image(
 
 
 def _category_to_filename(category: str) -> str:
-    """类目全路径 → 安全文件名，如：箱包皮具/女包/男包 > 女包 > 手提包 → 箱包皮具_女包_男包__女包__手提包"""
-    return category.replace("/", "_").replace(" > ", "__").replace(" ", "")
+    """类目全路径 → 安全文件名，如：箱包皮具/女包/男包 > 女包 > 手提包 → 箱包皮具_女包_男包__女包__手提包
+
+    保留历史替换链（"/"→"_"、" > "→"__"、去空格）以保证既有 `platform_maps/*.json`
+    仍能被同名读出；随后再走 ziduan.safe_filename_segment 兜底中性化反斜杠、控制字符、
+    前导点与超长名字（P7：这三类输入原本可写穿目录或直接抛 OSError）。
+    """
+    raw = str(category).replace("/", "_").replace(" > ", "__").replace(" ", "")
+    return safe_filename_segment(raw, "未知类目")
 
 
 def load_field_map(platform: str, category: str) -> dict | None:
@@ -107,7 +115,7 @@ def load_field_map(platform: str, category: str) -> dict | None:
     读取已保存的字段定义。
     不存在返回 None。
     """
-    path = MAPS_DIR / platform / f"{_category_to_filename(category)}.json"
+    path = MAPS_DIR / safe_filename_segment(platform, "未知平台", 40) / f"{_category_to_filename(category)}.json"
     if not path.exists():
         return None
     return json.loads(path.read_text(encoding="utf-8"))

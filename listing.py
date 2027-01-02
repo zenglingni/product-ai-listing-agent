@@ -19,8 +19,9 @@ LISTINGS_DIR.mkdir(parents=True, exist_ok=True)
 
 def save_product(product: dict) -> str:
     """保存 stage1+stage2 为商品存档，返回文件路径。"""
-    from ziduan import export_sku_rows
-    name = product["stage1"].get("name_zh", "未命名").replace("/", "_")
+    from ziduan import export_sku_rows, safe_filename_segment
+    # 商品名是用户输入，必须中性化后再拼文件名（P7：未中性化可写穿 PRODUCTS_DIR）
+    name = safe_filename_segment(product["stage1"].get("name_zh"), "未命名", 80)
     ts   = datetime.now().strftime("%Y%m%d_%H%M%S")
     path = PRODUCTS_DIR / f"product_{name}_{ts}.json"
     data = {
@@ -66,15 +67,20 @@ def load_product_base(path: str) -> dict:
 
 def save_listing(product: dict, s3: dict) -> str:
     """保存平台上架数据，返回文件路径。"""
-    from ziduan import export_sku_rows, build_sku_matrix
-    platform = s3.get("platform", "unknown")
-    category = s3.get("pdd_category", "未知类目").replace("/", "_").replace(" > ", "_").replace(" ", "")
+    from ziduan import export_sku_rows, build_sku_matrix, safe_filename_segment
+    platform_raw = s3.get("platform", "unknown")
+    # 平台 key 与类目全名都会拼进文件名：中性化后再用，落盘内容仍保留原值（P7 路径穿越）
+    platform = safe_filename_segment(platform_raw, "unknown", 40)
+    category = safe_filename_segment(
+        s3.get("pdd_category", "未知类目").replace("/", "_").replace(" > ", "_").replace(" ", ""),
+        "未知类目",
+    )
     ts   = datetime.now().strftime("%Y%m%d_%H%M%S")
     path = LISTINGS_DIR / f"{platform}_{category}_{ts}.json"
     data = {
         "saved_at":    str(datetime.now()),
         "product_name": product["stage1"].get("name_zh", ""),
-        "platform":    platform,
+        "platform":    platform_raw,
         "category":    s3.get("pdd_category", ""),
         "filled_form": s3.get("pdd", {}).get("filled_form", {}),
         "sku_matrix":  s3.get("pdd", {}).get("filled_form", {}).get("sku_matrix", []),

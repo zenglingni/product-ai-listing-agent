@@ -12,11 +12,10 @@
    与 ruff 的 per-file-ignores 同一思路（AGENTS T1-3 已确立的纪律）。
 4. 反例验证：`test_扫描器反例_假源码必须命中` 用构造出的假源码证明扫描器不是空转。
 """
+import json
 import re
 import subprocess
 from pathlib import Path
-
-import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -254,35 +253,45 @@ def test_类目转文件名_斜杠输入不产生子目录():
         assert _is_inside(base / f"{name}.json", base), f"类目 {category!r} 越出目标目录"
 
 
-def test_已知缺陷_类目名反斜杠未中性化_Windows下可穿越():
+def test_类目名反斜杠被中性化_Windows下不穿越():
     """
     测试场景：类目名含 Windows 分隔符 `..\\..\\evil`（用户从截图/表单里粘贴类目名时可能带入）。
-    验证点：_category_to_filename 只处理了 "/" 与 " > "，反斜杠原样保留 → 在 Windows 上
-             `pdd\\..\\..\\evil.json` 会解析到 platform_maps 之外的目录。
-    预期结果：当前实现原样返回反斜杠（POSIX 下只是怪异文件名，Windows 下是真实穿越），
-             本用例锁定该现状并引用 AGENTS T5-3（路径拼接安全评审）与 P3-3。
+    验证点：`_category_to_filename` 现在会经 `ziduan.safe_filename_segment` 把反斜杠换成 `_`
+             并去掉前导点，因此在 Windows 语义下也不再产生 `..` 目录段。
+    预期结果：结果不含 `\\` 与 `/`；拼成 Windows 路径后 parts 里没有 `..`。
     """
     from pathlib import PureWindowsPath
 
     from platform_maps.capture import _category_to_filename
 
     name = _category_to_filename("..\\..\\evil")
+    assert "\\" not in name, f"反斜杠未中性化：{name!r}"
+    assert "/" not in name, f"斜杠未中性化：{name!r}"
+
     win_path = PureWindowsPath("platform_maps") / "pdd" / f"{name}.json"
-
-    assert "\\" in name, "若实现已中性化反斜杠，请删除本用例（缺陷已修复）"
-    assert ".." in win_path.parts, (
-        f"Windows 下该路径会向上穿越：{win_path}（parts={win_path.parts}）——"
-        "修复方向：文件名生成改用白名单字符过滤，见 AGENTS T5-3"
-    )
+    assert ".." not in win_path.parts, f"Windows 下仍可向上穿越：{win_path}（parts={win_path.parts}）"
 
 
-def test_已知缺陷_capture平台参数可越出MAPS_DIR(monkeypatch, tmp_path):
+def test_类目名既有命名保持兼容():
+    """
+    测试场景：仓库里已存在用户录入的 `platform_maps/pdd/箱包皮具_女包_男包__女包__手提包.json`
+             （AGENTS §6.3 红线：不得破坏用户已录入数据）。
+    验证点：中性化只加不减——历史替换链（"/"→"_"、" > "→"__"、去空格）的输出必须逐字不变，
+             否则老文件将读不出来。
+    预期结果：类目全名仍映射到与既有文件同名的 `箱包皮具_女包_男包__女包__手提包`。
+    """
+    from platform_maps.capture import _category_to_filename
+
+    assert _category_to_filename("箱包皮具/女包/男包 > 女包 > 手提包") == "箱包皮具_女包_男包__女包__手提包"
+
+
+def test_capture平台参数被中性化不越出MAPS_DIR(monkeypatch, tmp_path):
     """
     测试场景：capture_fields_from_image 的 platform 参数直接参与路径拼接
              （`MAPS_DIR / platform / f"{name}.json"`），此处喂入 `../escaped`。
-    验证点：platform 未经任何校验就拼进路径，文件被写到 MAPS_DIR 之外。
-    预期结果：文件落在 tmp_path/escaped/ 下（MAPS_DIR 的同级目录），
-             即越界写入成立 → 锁定现状，引用 AGENTS P3-3 / T5-3。
+    验证点：platform 已过 `safe_filename_segment`，`/` 与 `..` 前导点被消解，
+             文件只能落在 MAPS_DIR 内；MAPS_DIR 的同级不会出现 `escaped/`。
+    预期结果：落盘文件恰好 1 个且 resolve() 后仍在 MAPS_DIR 内；越界目录不存在。
     """
     import llm
     import platform_maps.capture as capture
@@ -293,16 +302,18 @@ def test_已知缺陷_capture平台参数可越出MAPS_DIR(monkeypatch, tmp_path
 
     capture.capture_fields_from_image(b"fake-image", "../escaped", "女包")
 
-    written = tmp_path / "escaped" / "女包.json"
-    assert written.exists(), "路径拼接行为已变化，请复核该缺陷是否已修复"
-    assert not _is_inside(written, maps_dir), "若已限制在 MAPS_DIR 内，请删除本用例（缺陷已修复）"
+    written = sorted(maps_dir.rglob("*.json"))
+    assert len(written) == 1, f"落盘文件数量异常：{written}"
+    assert _is_inside(written[0], maps_dir), f"文件越出 MAPS_DIR：{written[0]}"
+    assert not (tmp_path / "escaped").exists(), "platform 未被中性化，已写穿 MAPS_DIR"
 
 
-def test_已知缺陷_save_listing平台参数可越出LISTINGS_DIR(monkeypatch, tmp_path):
+def test_save_listing平台参数被中性化不越出LISTINGS_DIR(monkeypatch, tmp_path):
     """
     测试场景：listing.save_listing 用 `s3["platform"]` 直接拼文件名，此处喂入 `../escaped`。
-    验证点：platform 未做字符过滤，`LISTINGS_DIR / "../escaped_女包_<ts>.json"` 写出目标目录。
-    预期结果：文件落在 LISTINGS_DIR 之外 → 锁定现状，引用 AGENTS T5-3。
+    验证点：platform 已过 `safe_filename_segment`，既不会穿越，也不会污染同级目录；
+             落盘 JSON 的 `platform` 字段仍保留用户原始值（只有文件名被中性化）。
+    预期结果：文件落在 LISTINGS_DIR 内，`data["platform"] == "../escaped"`。
     """
     import listing
 
@@ -315,7 +326,34 @@ def test_已知缺陷_save_listing平台参数可越出LISTINGS_DIR(monkeypatch,
 
     written = Path(path)
     assert written.exists()
-    assert not _is_inside(written, listings_dir), "若已限制在 LISTINGS_DIR 内，请删除本用例（缺陷已修复）"
+    assert _is_inside(written, listings_dir), f"文件越出 LISTINGS_DIR：{written}"
+    assert not (tmp_path / "escaped_女包").exists(), "platform 未被中性化，已写穿 LISTINGS_DIR"
+    assert json.loads(written.read_text(encoding="utf-8"))["platform"] == "../escaped"
+
+
+def test_save_product商品名反斜杠不越界(monkeypatch, tmp_path):
+    """
+    测试场景：商品中文名含 Windows 上级目录写法 `..\\..\\evil`（用户手输）。
+    验证点：save_product 现在也走 `safe_filename_segment`（原先只替换了 "/"）。
+    预期结果：文件落在 PRODUCTS_DIR 内，文件名不含分隔符。
+    """
+    import listing
+
+    products_dir = tmp_path / "products"
+    products_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(listing, "PRODUCTS_DIR", products_dir)
+    product = {
+        "stage1": {"name_zh": "..\\..\\evil", "sku_rows": []},
+        "stage2": {},
+    }
+
+    path = listing.save_product(product)
+
+    written = Path(path)
+    assert written.exists()
+    assert _is_inside(written, products_dir), f"文件越出 PRODUCTS_DIR：{written}"
+    assert "/" not in written.name and "\\" not in written.name
+    assert not (tmp_path / "evil").exists()
 
 
 def test_save_listing类目斜杠被中性化且不越界(monkeypatch, tmp_path):
@@ -338,25 +376,26 @@ def test_save_listing类目斜杠被中性化且不越界(monkeypatch, tmp_path)
     assert Path(path).parent.resolve() == listings_dir.resolve()
 
 
-def test_已知缺口_超长类目名无长度上限导致保存失败(monkeypatch, tmp_path):
+def test_超长类目名被截断后可正常保存(monkeypatch, tmp_path):
     """
     测试场景：类目名长达 300 字符（平台类目全路径可很长，且用户可手输）。
-    验证点：_category_to_filename 不截断；save_listing 直接用该长度拼文件名，
-             超过文件系统单段上限（POSIX 255 字节）后写入抛 OSError。
-    预期结果：文件名长度 = 300（无上限）且 save_listing 抛 OSError ——
-             用户此时只看到"保存失败"，没有可读提示；锁定现状，引用 AGENTS P1-9（失败原因丢失）。
+    验证点：`_category_to_filename` 现在按 UTF-8 字节截断到上限（150 字节），
+             `save_listing` 因此不再抛裸 `OSError`（AGENTS P1-9 的"失败原因丢失"不再被触发）。
+    预期结果：文件名 UTF-8 字节数 ≤ 150，且落盘成功、文件仍在 LISTINGS_DIR 内。
     """
     import listing
     from platform_maps.capture import _category_to_filename
 
     long_category = "a" * 300
     name = _category_to_filename(long_category)
-    assert len(name) == 300, "若已加长度截断，请删除本用例（缺口已修复）"
+    assert len(name.encode("utf-8")) <= 150, f"超长类目名未截断，字节数 {len(name.encode('utf-8'))}"
 
     listings_dir = tmp_path / "listings"
     listings_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(listing, "LISTINGS_DIR", listings_dir)
     product = {"stage1": {"name_zh": "测试包"}}
 
-    with pytest.raises(OSError):
-        listing.save_listing(product, {"platform": "pdd", "pdd_category": long_category})
+    path = listing.save_listing(product, {"platform": "pdd", "pdd_category": long_category})
+
+    assert _is_inside(Path(path), listings_dir)
+    assert Path(path).exists()

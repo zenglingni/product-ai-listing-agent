@@ -9,8 +9,9 @@
 
 ## 0. 一句话结论
 
-八层测试基线（L1 单元 / L2 组件 / L3 集成 / L4 契约 / L5 E2E / L6 数据一致性 / L7 性能 / L8 安全）已全部建成并落入仓库，逻辑层覆盖率 **98%**、`app.py` **92%**，全量 **586** 条用例、默认路径 **33s**、10 连跑 **0 失败**；覆盖率门禁已进 CI。
-**未达标 2 项**：C-7 分层配比（按 P10 决策把契约层并入单元层后重算为 264 : 213 : 76 = **3.5 : 2.8 : 1**，仍低于 6 : 3 : 1）、C-11 安全高危项（锁定 3 项已复现高危缺陷，测试已固化但代码未修）。两项均已如实登记，未下调阈值，待人工决策（见 §5）。
+八层测试基线（L1 单元 / L2 组件 / L3 集成 / L4 契约 / L5 E2E / L6 数据一致性 / L7 性能 / L8 安全）已全部建成并落入仓库，逻辑层覆盖率 **98%**、`app.py` **92%**，全量 **588** 条用例、默认路径 **33s**、10 连跑 **0 失败**；覆盖率门禁已进 CI。
+**未达标 1 项**：C-7 分层配比（按 P10 决策把契约层并入单元层后重算为 264 : 213 : 76 = **3.5 : 2.8 : 1**，仍低于 6 : 3 : 1），未下调阈值，待人工决策（见 §5-1）。
+P7 发现的 3 项安全高危（`platform` 参数路径穿越等）已在 P10 之后修复并完成红→绿验证（见 §8）。
 
 ---
 
@@ -38,17 +39,17 @@
 
 | ID | 指标 | 目标 | 实测 | 结论 |
 | --- | --- | --- | --- | --- |
-| C-1 | 逻辑层行覆盖（分母 A） | ≥ 80% | **98%**（1087/1110 行，23 行未覆盖） | **通过** |
-| C-2 | 逻辑层分支覆盖（分母 A） | ≥ 70% | **98%**（coverage 行+分支合并口径；360 分支中仅 3 个 partial） | **通过** |
+| C-1 | 逻辑层行覆盖（分母 A） | ≥ 80% | **98%**（1106/1129 行，23 行未覆盖） | **通过** |
+| C-2 | 逻辑层分支覆盖（分母 A） | ≥ 70% | **98%**（coverage 行+分支合并口径；364 分支中仅 3 个 partial） | **通过** |
 | C-3 | 核心模块行覆盖（`ziduan`/`listing`/`video_gen`/`config` 逐一） | ≥ 90% | `ziduan` 100% / `listing` 100% / `video_gen` 100% / `config` 100% | **通过** |
 | C-4 | UI 编排层行覆盖（`app.py`，AppTest 驱动） | ≥ 60% | **92%**（1293 stmts / 106 miss）；门禁同源分支口径 **90%** | **通过** |
 | C-5 | 关键路径分支必测 | 100% 分支 | `ziduan`/`listing`/`config`/`video_gen`/`image_gen` 的 partial branch 均为 **0** | **通过** |
-| C-6 | 用例总数 | ≥ 240 | **586**（默认 572 + perf 11 + e2e 3） | **通过** |
+| C-6 | 用例总数 | ≥ 240 | **588**（默认 574 + perf 11 + e2e 3） | **通过** |
 | C-7 | 分层配比（单元 : 集成 : 组件/E2E） | ≥ 6 : 3 : 1 | **264 : 213 : 76 = 3.5 : 2.8 : 1**（口径按 P10 决策：单元 = `unit` 163 + `contract` 101；集成 = `integration` 162 + `data_consistency` 51；组件/E2E = `component` 73 + `e2e` 3） | **失败**（口径已统一，仍差 6:3:1，见 §5-1） |
 | C-8 | 全量执行时长（不含 E2E/perf） | ≤ 120s | **33.02s**（`time -p`：real 33.56s） | **通过** |
 | C-9 | Flaky 率（连续 10 次全量） | 0 失败 | **0 失败 / 10 次**（每次均 `572 passed, 1 skipped, 11 deselected`） | **通过** |
 | C-10 | 离线可执行性 | 无凭证/无网络时 100% 通过 | 把 `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY` 指向关闭端口 `127.0.0.1:9` 后仍 **572 passed**（35.54s） | **通过** |
-| C-11 | 安全扫描高危项 | 0 High | **3 High 已复现且被用例固化**（platform 参数路径穿越写穿 `MAPS_DIR`/`LISTINGS_DIR`、`..\..\` 反斜杠未中性化、300 字符类目名抛裸 `OSError`）；硬编码密钥 0 命中、`.env` 未入库、异常不泄密 | **失败**（见 §5-2） |
+| C-11 | 安全扫描高危项 | 0 High | **0 High**：原 3 项（`platform` 参数路径穿越写穿 `MAPS_DIR`/`LISTINGS_DIR`、反斜杠未中性化、超长类目名抛裸 `OSError`）已修复并有红→绿证据（见 §8）；硬编码密钥 0 命中、`.env` 未入库、异常不泄密 | **通过** |
 | C-12 | 性能回归（p95/内存） | ≤ +20% 告警 | 8 项基准有 `baseline.json`（含 `recorded_at`/平台/Python/核数），阈值 `fail 3.0 / warn 1.2`；变异验证有效 | **通过** |
 | C-13 | 覆盖率门禁 | 进 CI 且本地可复现 | CI **单个 step** 内串行：`pytest --cov=… --cov=app --cov-branch --cov-report=` → `coverage report --include=<分母 A> --fail-under=80` → `--include=app.py --fail-under=60`；按 YAML 原文覆写路径复跑 **exit 0**，把阈值抬到 101 / 99 后分别 **exit 1 / exit 2**（见 §6） | **通过** |
 
@@ -89,8 +90,8 @@ TOTAL                       1110     23    360      3    98%
 | L5 E2E | `tests/e2e/` | 1 | 1 | 3 | `-m e2e`（系统 `python3` + playwright） |
 | L6 数据一致性 | `tests/data_consistency/` | 3 | 1 | 51 | 默认 |
 | L7 性能 | `tests/perf/` | 1 | 1 | 11 | `-m perf`（默认排除） |
-| L8 安全 | `tests/security/` | 2 | — | 22 | 默认 |
-| **合计** | — | **33** | **5** | **586** | — |
+| L8 安全 | `tests/security/` | 2 | — | 24 | 默认 |
+| **合计** | — | **33** | **5** | **588** | — |
 
 - 每层目录只放本层用例，**无混层**（对齐"每类测试独立对应专用测试文件"约束）。
 - 打桩纪律（grep 核验）：集成层 monkeypatch 目标只有 `requests`/`time`；组件层只替换 provider 边界与落盘目录（`llm`/`video_gen`/`image_gen`/`listing`/`cozedaihuo`/`capture`/`config`），**无任何 `setattr(app, …)`**。
@@ -104,7 +105,7 @@ TOTAL                       1110     23    360      3    98%
 | --- | --- | --- |
 | P1-12 | `export_product` 遇已上传 SKU 单图抛 `TypeError` | **已修复**（T1-1 发现 → 修复 → 103 passed 锁定） |
 | P6 × 8 | `load_product_base` 对显式 `null` 不宽容、`_sku_image_count` 未清理、空 SKU key 写入存档、双轴 `sku_code` 重复、库存类型漂移、`price` 不归一化、重复保存不幂等 | **已固化未修**（`test_已知缺陷_*`，待排期） |
-| P7 × 3 | `platform` 参数路径穿越（写穿目录）、反斜杠未中性化、超长类目名抛裸 `OSError` | **已固化未修**（T5-3 范围） |
+| P7 × 3 | `platform` 参数路径穿越（写穿目录）、反斜杠未中性化、超长类目名抛裸 `OSError` | **已修复**（2027-01-02，见 §8；用例已由"锁定缺陷"改为"断言已修复"） |
 | P9 × 1 | 「阶段一快捷加载覆盖 `on_change` 字段」 | AppTest 两条路径未复现，**不登记为缺陷**，待真实浏览器复核 |
 
 ---
@@ -115,9 +116,7 @@ TOTAL                       1110     23    360      3    98%
    已按 2027-01-02 决策统一口径：**单元 = `unit` + `contract`**（契约层锁的是纯数据结构解析/序列化，不做跨模块串联、不落真实 I/O，性质同单元），**集成 = `integration` + `data_consistency`**，**组件/E2E = `component` + `e2e`**；用例一条未动。
    统一口径后由 2.1 : 2.8 : 1 提升到 **3.5 : 2.8 : 1**，**仍低于 6 : 3 : 1**。按组件/E2E 76 条等比折算，达标还需单元层 **+192** 条（456）、集成层 **+15** 条（228）。
    **未下调阈值**。剩余处置二选一，需再决策：(a) 按上述差额补单元层用例；(b) 走评审改写 C-7 目标并记录偏离理由（本仓库覆盖率已达 98%，配比属"投资结构"指标）。
-2. **C-11 高危项未清零（3 项）**
-   目标是"0 High"，实测 3 项**已复现**（越出 `MAPS_DIR`/`LISTINGS_DIR` 实写）。
-   本阶段纪律为"只测不改业务代码"，故仅固化不修复；归属 AGENTS T5-3，修复后对应用例应保持红→绿。
+2. ~~**C-11 高危项未清零（3 项）**~~ → **已关闭（2027-01-02）**：3 项高危全部修复（`ziduan.safe_filename_segment` 统一中性化用户可控路径片段），对应用例由"锁定现状"翻转为"断言已修复"，详见 §8。
 3. **P9 未确认事项**：真实浏览器下快捷加载是否覆盖 `on_change` 字段，需人工在浏览器复看一眼（无阻塞）。
 4. **CI 首跑已确认**：run [53246140601](https://github.com/zenglingni/product-ai-listing-agent/actions/runs/53246140601)（commit `085fd78`）8 个步骤全 success，覆盖率门禁步骤 `Pytest + coverage gate` 通过，job 耗时 ≈98s → 计划中"CI 绿"这一退出条件已满足。
    备注：C-7 口径变更的文档回填提交在本清单定稿之后，会再触发一次 CI；本次已验证的是"门禁步骤本身可跑通且不误伤"。
@@ -164,3 +163,31 @@ python -m coverage report --include="app.py" --fail-under=60
 | 契约层 18 份样例中 13 份为"代码假设"（无真实凭证） | provider 真实返回与假设不一致时仍可能漏 | 每份样例带 `_source` 标注；拿到真实响应后逐份替换 |
 | 性能基准随机器变化 | CI 上可能误报 | 阈值 3.0 倍才失败、1.2 倍只告警；`baseline.json` 含机器信息，换机器需 `--perf-record` 重录 |
 | E2E 依赖本机 playwright，未进 CI | 长期可能腐化 | D3 决策明确"本地/上线前跑"；CI 只跑 `-m "not e2e and not perf"` |
+
+---
+
+## 8. P10 之后的修复记录（安全高危，2027-01-02）
+
+**修复对象（测试过程中发现的最严重缺陷）**：用户可控字符串未中性化就拼进落盘路径，可写穿目标目录；同源还有"超长名直接崩溃"。
+
+| 子缺陷 | 触发输入 | 修复前 | 修复后 |
+| --- | --- | --- | --- |
+| capture 平台目录穿越 | `platform="../escaped"` | 落到 `MAPS_DIR` 同级的 `escaped/` | 落到 `MAPS_DIR/_escaped/`，`rglob` 断言仍在 `MAPS_DIR` 内 |
+| save_listing 平台穿越 | 同上 | 落到 `LISTINGS_DIR` 之外 | 仍在 `LISTINGS_DIR` 内；JSON 的 `platform` 字段保留用户原值 |
+| 类目反斜杠未中性化 | `..\..\evil` | Windows 下穿越 | 反斜杠→`_`，`PureWindowsPath.parts` 中无 `..` |
+| 超长类目名 | 300 字符 | `write_text` 抛裸 `OSError` | 按 UTF-8 字节截断到 150，保存成功 |
+| 商品名反斜杠（同源，本次新发现） | `..\..\evil` | 原先只替换了 `/` | 走同一条中性化链路，仍落在 `PRODUCTS_DIR` 内 |
+
+**实现**：新增 `ziduan.safe_filename_segment(value, fallback, max_bytes)` 纯函数（5 条规则：`/`与`\`→`_`、删控制字符、去前导点、空值兜底、UTF-8 字节截断），三处落盘点统一改走它 —— `listing.save_product`（80 字节）、`listing.save_listing`（platform 40 / category 150）、`platform_maps.capture`（platform 40 / category 150，读写同源）。
+
+**兼容性（红线：不破坏用户已录入数据）**：保留历史替换链，`_category_to_filename("箱包皮具/女包/男包 > 女包 > 手提包")` 仍等于既有文件名 `箱包皮具_女包_男包__女包__手提包`；仓库内既有 `platform_maps/pdd/*.json` 实测仍可读。
+
+**验证证据（全部现场执行）**
+- `pytest -q` → **574 passed, 1 skipped, 11 deselected**（572 → 574：4 条"锁定缺陷"用例翻转为"断言已修复"，另新增 2 条）
+- `pytest tests/security -q` → **24 passed**
+- 变异验证：删掉 `replace("\\", "_")` 后安全层立即 **2 failed**（报错点名 `product_\..\evil_...json` 仍含反斜杠）；还原后 24 passed
+- `ruff check .` → All checks passed；`mypy` → Success（2 files）
+- 覆盖率门禁：分母 A **98%**（1129 stmts / 23 miss / 364 branch）、`ziduan`/`listing`/`capture` 三个改动文件均 **100%**、`app.py` 90%（分支口径）—— 两条阈值（80% / 60%）均通过
+- 手工复核：`platform="../escaped"` + `pdd_category="../../evil"` → 落盘 `_escaped__.._evil_<ts>.json`，`resolve()` 在 `LISTINGS_DIR` 内
+
+**未纳入本次修复（同文件域但不属"写穿目录"，仍按基线冻结）**：`image_gen._upload_image` 空地址静默返回 `None`（P1-6）、上传体积无上限（P3-2）、实拍图无条件外传（P3-1）—— 需产品决策，归 T5-2 / T5-3。

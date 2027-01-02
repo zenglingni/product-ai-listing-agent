@@ -1,6 +1,7 @@
 # 商品字段与 SKU 工具：定义数据结构、默认值和导出、矩阵逻辑。
 import copy
 import math
+import re
 
 # ── 颜色 → 英文 code（自动生成货号用）──
 COLOR_MAP = {
@@ -263,6 +264,46 @@ def _normalize_stock(value) -> int:
     if not math.isfinite(number):
         return DEFAULT_STOCK
     return int(number)
+
+
+# ── 文件名安全化 ──────────────────────────────────────────────
+# 背景（AGENTS P7 / T5-3）：类目全路径、平台 key、商品名都是用户可控字符串，
+# 却会被直接拼进落盘路径（listing.save_product / listing.save_listing /
+# platform_maps.capture）。未中性化时 `../escaped`、`..\..\evil` 这类输入会把
+# 文件写到目标目录之外，超长名字还会让 write_text 抛裸 OSError。
+MAX_FILENAME_SEGMENT_BYTES = 150          # 单段默认上限（POSIX 单段 255 字节，留出平台/时间戳余量）
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _truncate_utf8(text: str, max_bytes: int) -> str:
+    """按 UTF-8 字节数截断，且不切断多字节字符（文件系统单段上限按字节计）。"""
+    raw = text.encode("utf-8")
+    if len(raw) <= max_bytes:
+        return text
+    return raw[:max_bytes].decode("utf-8", "ignore")
+
+
+def safe_filename_segment(value, fallback: str = "未命名",
+                          max_bytes: int = MAX_FILENAME_SEGMENT_BYTES) -> str:
+    """
+    把用户可控字符串收敛为"单段、无路径分隔符、长度受控"的文件名片段，永不抛异常。
+
+    规则（按顺序）：
+    1. `/` 与 `\\` 一律换成 `_`：两种分隔符都要挡，反斜杠在 Windows 上同样能穿越；
+    2. 删除控制字符：NUL 等会让 write_text 直接抛错，也会污染目录名；
+    3. 去掉首尾空白与前导点：前导点会生成隐藏文件，而 `..` 本身就是"上一级目录"；
+    4. 清洗后为空（输入就是 `..` / `...` / `///`）→ 用 fallback；
+    5. 按 UTF-8 字节截断到 max_bytes，避免单段超长落盘失败。
+
+    返回值可直接拼进 Path，且保证不含任何路径分隔符。
+    """
+    name = "" if value is None else str(value)
+    name = name.replace("/", "_").replace("\\", "_")
+    name = _CONTROL_CHARS.sub("", name)
+    name = name.strip().lstrip(".").strip()
+    if not name:
+        return fallback
+    return _truncate_utf8(name, max_bytes)
 
 
 def export_sku_rows(sku_rows: list) -> list:
