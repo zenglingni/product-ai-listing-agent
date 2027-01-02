@@ -1,0 +1,12 @@
+{
+  "_source": "实测脱敏",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "OK"
+      }
+    }
+  ]
+}

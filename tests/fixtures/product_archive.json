@@ -1,0 +1,62 @@
+{
+  "_source": "代码假设",
+  "saved_at": "2027-01-02 10:00:00.123456",
+  "stage1": {
+    "category": "女包",
+    "name_zh": "示例手提包",
+    "name_en": "Sample Tote",
+    "brand": "示例品牌",
+    "material": "PU",
+    "size_l": "30",
+    "size_w": "12",
+    "size_h": "22",
+    "weight_g": "520",
+    "sku_prefix": "BAG",
+    "packaging": "独立包装",
+    "ship_from": "浙江",
+    "ship_time": "48小时",
+    "return_policy": "7天无理由",
+    "company": "示例店铺",
+    "certification": "无",
+    "freight_template": "默认模板",
+    "target_platform": "pdd",
+    "target_category": "箱包皮具 > 女包 > 手提包",
+    "sku_axis1_name": "颜色",
+    "sku_axis2_name": "",
+    "sku_axis2_values": [],
+    "pin_price_diff": "1",
+    "sku_rows": [
+      {
+        "color": "黑色",
+        "sku_code": "BAG-BLK",
+        "price": "89",
+        "stock": 12,
+        "composite": "/tmp/example/composite.jpg"
+      }
+    ]
+  },
+  "stage2": {
+    "title_core": "示例标题",
+    "selling_points": [
+      "轻便",
+      "耐磨"
+    ],
+    "description": "示例描述",
+    "use_scenes": [
+      "通勤"
+    ],
+    "differentiation": "示例差异点",
+    "detail_page_structure": "示例详情页结构",
+    "after_sale_notes": "示例售后说明",
+    "keywords_core": [
+      "手提包"
+    ],
+    "keywords_longtail": [
+      "通勤手提包"
+    ],
+    "keywords_backend": "手提包,女包",
+    "target_audience": [
+      "上班族"
+    ]
+  }
+}

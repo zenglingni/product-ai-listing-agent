@@ -1,0 +1,12 @@
+{
+  "_source": "代码假设",
+  "code": 0,
+  "data": {
+    "status": "succeeded",
+    "results": [
+      {
+        "url": "https://cdn.example/grsai-0.png"
+      }
+    ]
+  }
+}

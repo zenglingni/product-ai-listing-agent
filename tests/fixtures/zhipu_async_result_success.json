@@ -1,0 +1,9 @@
+{
+  "_source": "实测脱敏",
+  "task_status": "SUCCESS",
+  "video_result": [
+    {
+      "url": "https://cdn.example/v.mp4"
+    }
+  ]
+}

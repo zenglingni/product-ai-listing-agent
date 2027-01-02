@@ -1,0 +1,9 @@
+{
+  "_source": "代码假设",
+  "code": 0,
+  "data": {
+    "status": "failed",
+    "failure_reason": "content_risk",
+    "error": "prompt rejected"
+  }
+}

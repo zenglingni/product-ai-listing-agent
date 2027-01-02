@@ -1,0 +1,12 @@
+{
+  "_source": "代码假设",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "{\"title_core\": \"示例手提包\", \"selling_points\": [\"轻便\", \"耐磨\"]}"
+      }
+    }
+  ]
+}
