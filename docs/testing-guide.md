@@ -13,10 +13,20 @@
 ```bash
 cd <仓库根>
 
-python3 -m venv .venv                                    # 已有 .venv 可跳过
-.venv/bin/python -m pip install -r requirements-dev.txt  # 运行时依赖 + pytest/ruff/mypy/coverage/jsonschema
-cp .env.example .env                                     # 仅手工冒烟（§7）需要填 key
+# 已有 .venv 可跳过
+python3 -m venv .venv
+
+# 运行时依赖 + pytest/ruff/mypy/coverage/jsonschema
+.venv/bin/python -m pip install -r requirements-dev.txt
+
+# 仅手工冒烟（§7）需要填 key
+cp .env.example .env
 ```
+
+> **命令块约定**：说明文字一律**单独成行放在命令上方**，不使用行尾注释。
+> 原因：从文档/IDE 直接"运行代码块"时，行尾 `# 说明` 可能不被当作注释而**被拆成参数**传给命令。
+> 曾因此把 `#`、`若`、`已存在可跳过` 当作目录参数传给 `python -m venv`，误建出三个虚拟环境目录；
+> 同理 `pytest -q # 说明` 会报 `ERROR: file or directory not found: #`。
 
 两点前提，搞错了会出一堆假故障：
 
@@ -29,10 +39,17 @@ cp .env.example .env                                     # 仅手工冒烟（§7
 ## 1. 最快验证（等价 CI 的四条命令）
 
 ```bash
-python -m compileall -q . -x '(\.venv|node_modules|output|images)'   # 语法体检
-.venv/bin/ruff check .                                              # 静态检查（最小规则集 + 历史冻结）
-.venv/bin/mypy                                                      # 类型检查（仅 src/ziduan.py、src/listing.py）
-.venv/bin/python -m pytest -q                                       # 默认测试层
+# 语法体检
+python -m compileall -q . -x '(\.venv|node_modules|output|images)'
+
+# 静态检查（最小规则集 + 历史冻结）
+.venv/bin/ruff check .
+
+# 类型检查（仅 src/ziduan.py、src/listing.py）
+.venv/bin/mypy
+
+# 默认测试层（8 个 Python 层中除 e2e/perf 外的全部）
+.venv/bin/python -m pytest -q
 ```
 
 实测基线（2027-01-02）：`578 passed, 1 skipped, 11 deselected`，约 14s。
@@ -103,8 +120,11 @@ python -m compileall -q . -x '(\.venv|node_modules|output|images)'   # 语法体
 ## 4. 性能基准层（L7，默认不跑）
 
 ```bash
-.venv/bin/python -m pytest -m perf -q               # 与 tests/perf/baseline.json 比对
-.venv/bin/python -m pytest -m perf --perf-record -q # 重写基线（仅性能相关改动后才做）
+# 与 tests/perf/baseline.json 比对（11 条）
+.venv/bin/python -m pytest -m perf -q
+
+# 重写基线（仅性能相关改动后才做，禁止手写 baseline.json）
+.venv/bin/python -m pytest -m perf --perf-record -q
 ```
 
 - 判据：超基线 **1.2 倍告警**、**3 倍失败**；
@@ -116,7 +136,8 @@ python -m compileall -q . -x '(\.venv|node_modules|output|images)'   # 语法体
 ## 5. 端到端层（L5，真实浏览器，两套解释器）
 
 ```bash
-python3 -m pytest tests/e2e -m e2e -q      # 实测 3 passed，约 10s
+# 实测 3 passed，约 10s；必须用系统 python3（playwright 装在系统 Python 里）
+python3 -m pytest tests/e2e -m e2e -q
 ```
 
 为什么必须用系统 `python3`：驱动方（pytest + playwright + chromium）装在系统 Python 里，
@@ -151,9 +172,14 @@ bash tests/shell/test_lifecycle.sh
 ## 7. 手工冒烟（唯一需要人眼确认的部分）
 
 ```bash
-./scripts/appctl.sh start -p 8601     # 若 8501 被其它项目占用则换端口
-./scripts/appctl.sh status            # 应显示「运行中 + 健康检查 ok」
+# 启动（8501 若被其它项目占用则换端口）
+./scripts/appctl.sh start -p 8601
+
+# 应显示「运行中 + 健康检查 ok」
+./scripts/appctl.sh status
+
 # 浏览器打开 http://127.0.0.1:8601
+
 ./scripts/appctl.sh stop
 ```
 
@@ -175,12 +201,19 @@ bash tests/shell/test_lifecycle.sh
 ## 8. 异常路径的手工验证（脚本层）
 
 ```bash
-./scripts/appctl.sh start -p 8601 && ./scripts/appctl.sh start -p 8601  # 第二次 → 退出码 3「已在运行」
-./scripts/appctl.sh stop && ./scripts/appctl.sh stop                    # 第二次 → 退出码 3「未在运行」（幂等）
-./scripts/start.sh --port abc                                          # → 2，提示端口非法
-./scripts/start.sh --log-level verbose                                 # → 2，提示级别非法
-./scripts/start.sh --python /nonexistent/python                        # → 4，提示 venv 修复
-./scripts/stop.sh --stop-timeout 0                                     # → 2，提示超时非法
+# 第二次调用应返回 3「已在运行」
+./scripts/appctl.sh start -p 8601
+./scripts/appctl.sh start -p 8601
+
+# 第二次调用应返回 3「未在运行」（幂等）
+./scripts/appctl.sh stop
+./scripts/appctl.sh stop
+
+# 以下应分别返回 2 / 2 / 4 / 2
+./scripts/start.sh --port abc
+./scripts/start.sh --log-level verbose
+./scripts/start.sh --python /nonexistent/python
+./scripts/stop.sh --stop-timeout 0
 ```
 
 退出码契约：`0` 成功 / `2` 参数错误 / `3` 状态冲突（幂等）/ `4` 依赖缺失 / `5` 超时 / `6` 端口占用。
