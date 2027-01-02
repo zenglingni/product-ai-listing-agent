@@ -179,32 +179,36 @@ def test_旧档缺composite时回存会补空串而不是继续缺键(archive_di
 
 
 # ══════════════════════════════════════════════
-# 三、已知缺陷：读取器对残缺存档不宽容
+# 三、读取器对残缺存档的容错（P6 缺陷①③，2027-01-02 已修复）
 # ══════════════════════════════════════════════
 
-@pytest.mark.parametrize("payload, exc_type", [
-    ({}, KeyError),
-    ({"saved_at": "t", "stage1": {"sku_rows": []}}, KeyError),
-    ({"saved_at": "t", "stage1": None, "stage2": {}}, AttributeError),
-    ({"saved_at": "t", "stage1": {"sku_rows": []}, "stage2": None}, TypeError),
-    ({"saved_at": "t", "stage1": {"sku_rows": None}, "stage2": {}}, TypeError),
+@pytest.mark.parametrize("payload", [
+    {},
+    {"saved_at": "t", "stage1": {"sku_rows": []}},
+    {"saved_at": "t", "stage1": None, "stage2": {}},
+    {"saved_at": "t", "stage1": {"sku_rows": []}, "stage2": None},
+    {"saved_at": "t", "stage1": {"sku_rows": None}, "stage2": {}},
 ])
-def test_已知缺陷_load_product_base遇旧档残缺结构直接崩溃(write_json, payload, exc_type):
+def test_load_product_base对残缺存档一律回落默认结构(write_json, payload):
     """测试场景：`listing.load_product_base` 读取 5 种残缺存档（空对象 / 缺 stage2 /
                  stage1 为 null / stage2 为 null / sku_rows 为 null）。
 
-    验证点：**缺陷记录**——`load_product_base` 直接下标取 `data["stage1"]`、
-             `data["stage2"]` 并对 `sku_rows` 做 for 迭代，不做任何类型/存在性兜底，
-             与 `ziduan.load_product`（缺键会补默认值）的宽容度**不一致**。
-             影响：手工编辑/中断写坏的存档会让"恢复旧档"按钮直接抛栈，
-             用户看到的不是可读提示（AGENTS P1-10 存档链路信息有损、T2-4 无迁移机制）。
+    验证点：修复后不再抛 KeyError/AttributeError/TypeError —— stage1/stage2 回落为空 dict、
+             sku_rows 回落为空列表，其余顶层字段（如 saved_at）原样保留。
+             为什么重要：这条链路挂在阶段一「📂 加载」按钮上且没有 try/except，
+             一旦抛栈就会把整页打成堆栈（"点一下就用不了"）。
 
-    预期结果：逐例抛出表中的异常类型（现状，不是期望行为）。
+    预期结果：全部正常返回，stage1/stage2 是 dict，sku_rows == []。
     """
     path = write_json("product_broken.json", payload)
 
-    with pytest.raises(exc_type):
-        listing.load_product_base(path)
+    base = listing.load_product_base(path)
+
+    assert isinstance(base["stage1"], dict)
+    assert isinstance(base["stage2"], dict)
+    assert base["stage1"]["sku_rows"] == []
+    if "saved_at" in payload:
+        assert base["saved_at"] == payload["saved_at"]
 
 
 @pytest.mark.parametrize("payload", [
@@ -213,28 +217,40 @@ def test_已知缺陷_load_product_base遇旧档残缺结构直接崩溃(write_j
     ({"stage1": {"sku_rows": []}, "stage2": None}),
     {"stage1": {"sku_rows": None}},
 ])
-def test_已知缺陷_load_product遇显式null子结构同样崩溃(payload):
+def test_load_product把显式null视为未填写并保留默认结构(payload):
     """测试场景：`ziduan.load_product` 读 4 种把子结构显式写成 null 的存档。
 
-    验证点：**缺陷记录**——合并函数只处理"键不存在"，把 `null` 当成正常值覆盖进去，
-             随后对 None 做下标/赋值/迭代即抛 TypeError。
-             即"缺键"可恢复、"显式 null"不可恢复，两种残缺表现不一致。
+    验证点：修复后 `null` 视为"未填写"，保留 EMPTY_PRODUCT 的默认结构，
+             不再因对 None 做下标/迭代抛 TypeError；sku_rows 回落为空列表。
 
-    预期结果：均抛 TypeError（现状，不是期望行为）。
+    预期结果：不抛异常，五个阶段键都是 dict，sku_rows == []。
     """
-    with pytest.raises(TypeError):
-        load_product(json.dumps(payload))
+    product = load_product(json.dumps(payload))
+
+    for stage in ("stage1", "stage2", "stage3", "stage4", "stage5"):
+        assert isinstance(product[stage], dict), f"{stage} 未回落为 dict"
+    assert product["stage1"]["sku_rows"] == []
 
 
-def test_已知缺陷_load_product_base残留_sku_image_count记录字段(write_json):
+def test_load_product拒绝顶层非对象(write_json):
+    """测试场景：导入的 JSON 顶层是数组（用户误传其它文件）。
+
+    验证点：必须抛可读的 ValueError（app 那一层只捕获 ValueError 并展示为 error），
+             而不是让 AttributeError 逃出去把页面打成堆栈。
+
+    预期结果：`load_product("[1, 2]")` 抛 ValueError，消息点明"顶层必须是对象"。
+    """
+    with pytest.raises(ValueError, match="顶层必须是对象"):
+        load_product("[1, 2]")
+
+
+def test_load_product_base清掉两个计数字段(write_json):
     """测试场景：存档的 SKU 行同时带 `_image_count` 与 `_sku_image_count` 两个计数记录。
 
-    验证点：**缺陷记录**——`load_product_base` 只 pop 了 `_image_count`，
-             漏掉 `_sku_image_count`，于是该记录字段漏进内存态并被后续保存/导出带着走；
-             而 `ziduan.load_product` 两个都 pop。两个读取器对同一份存档产出不一致的行形态。
+    验证点：修复后 `load_product_base` 与 `ziduan.load_product` 行为对称 —— 两个记录字段都被 pop，
+             不再漏进内存态被后续保存/导出带着走。
 
-    预期结果：load_product_base 的结果里 `_image_count` 已清、`_sku_image_count` 仍为 1；
-             对照 load_product 两者都被清掉（现状，不是期望行为）。
+    预期结果：两个读取器的结果里都不含 `_image_count` / `_sku_image_count`。
     """
     path = write_json("product_counted.json", {
         "saved_at": "2027-01-02 10:00:00",
@@ -247,7 +263,13 @@ def test_已知缺陷_load_product_base残留_sku_image_count记录字段(write_
 
     base_row = listing.load_product_base(path)["stage1"]["sku_rows"][0]
     assert IMAGE_COUNT_KEY not in base_row
-    assert base_row[SKU_IMAGE_COUNT_KEY] == 1, "缺陷：load_product_base 残留计数记录字段"
+    assert SKU_IMAGE_COUNT_KEY not in base_row
+
+    with open(path, encoding="utf-8") as f:
+        product = load_product(f.read())
+    imported_row = product["stage1"]["sku_rows"][0]
+    assert IMAGE_COUNT_KEY not in imported_row
+    assert SKU_IMAGE_COUNT_KEY not in imported_row
 
     exported_row = load_product(export_product({
         **empty_product(), "stage1": {"sku_rows": [dict(base_row)]},

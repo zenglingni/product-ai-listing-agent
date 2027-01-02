@@ -206,6 +206,7 @@
 | 重复保存不幂等 | 同一商品跨秒保存 2 次 → 产生 2 份存档（`..._110933.json`、`..._110934.json`） |
 
 - **能力缺口（非缺陷）**：仓库无 `SCHEMA_VERSION` 与迁移机制（AGENTS T2-4 未获批），本层只锁定当前"宽松读取"行为，未伪造迁移函数；T2-4 落地后对应用例应如期失败并改写。
+- **2027-01-02 更新（已修复 3 项）**：① `load_product_base` 对显式 `null` 崩溃、② `_sku_image_count` 未清理、③ `load_product` 遇 `null` 崩溃，均已修复并用 AppTest 级回归锁定（残缺档加载后不再抛 `KeyError: 'category'`）；其余 5 项（空 SKU key、`sku_code` 重复、库存类型漂移、`price` 不归一化、重复保存不幂等）仍为已知缺陷。详见 [checklist.md](../checklist.md) §8-2。
 
 ---
 
@@ -293,11 +294,11 @@
 | 分母 A 行+分支覆盖 | **98%**（1129 stmts / 23 miss / 364 branch / 3 partial） | C-1 ≥80%、C-2 ≥70% 达标 |
 | `app.py` 覆盖 | **92%** 行（1293/106）；带分支同源数据 **90%**（门禁用此口径） | C-4 ≥60% 达标 |
 | 核心模块（C-3） | `ziduan`/`listing`/`video_gen`/`config` 均 **100%** | 达标 |
-| 用例总数（C-6） | **588**（默认 574 passed + perf 11 + e2e 3）；默认路径 `574 passed, 1 skipped, 11 deselected` | 达标（≥240） |
+| 用例总数（C-6） | **590**（默认 576 passed + perf 11 + e2e 3）；默认路径 `576 passed, 1 skipped, 11 deselected` | 达标（≥240） |
 | 全量时长（C-8） | **33.02s**（`time -p` real 33.56s） | 达标（≤120s） |
 | Flaky 率（C-9） | 连续 **10 次**全量，10/10 `572 passed`，**0 失败** | 达标 |
 | 离线（C-10） | `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY=127.0.0.1:9`（关闭端口）下仍 572 passed（35.54s） | 达标 |
-| 分层用例数 | 单元 163 / 组件 73 / 集成 162 / 契约 101 / E2E 3 / 数据一致性 51 / 性能 11 / 安全 24 | 见 C-7 偏离 |
+| 分层用例数 | 单元 163 / 组件 74 / 集成 162 / 契约 101 / E2E 3 / 数据一致性 52 / 性能 11 / 安全 24 | 见 C-7 偏离 |
 | 覆盖率门禁（C-13） | CI 由一条 step 完成：`pytest --cov=… --cov=app --cov-branch --cov-report=` → `coverage report --include=<分母A> --fail-under=80` → `coverage report --include=app.py --fail-under=60` | 达标 |
 
 **门禁双向验证**（本地实测）：正常阈值下 `pytest exit 0` / gateA `exit 0` / gateB `exit 0`；把阈值抬到 `--fail-under=101`（分母 A）与 `--fail-under=99`（app.py）后分别 `exit 1` / `exit 2`，证明门禁不是空转。阈值取**计划目标值 80/60**（而非实测 98/90），避免门禁随基线漂移而变脆。

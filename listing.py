@@ -52,14 +52,39 @@ def list_products() -> list[dict]:
 
 
 def load_product_base(path: str) -> dict:
-    """加载商品存档，返回含 stage1+stage2 的 dict。"""
+    """加载商品存档，返回含 stage1+stage2 的 dict。
+
+    容错约定（P6 缺陷①，2027-01-02 修复）：存档可能被手工编辑、旧版本写入或写入中断，
+    因此 `stage1`/`stage2` 缺失或为 `null`、`sku_rows` 不是列表时一律回落默认结构，
+    绝不对 None 做下标/迭代；同时用 `EMPTY_PRODUCT` 补齐缺失键 —— app.py 是按
+    `s1["category"]` 这类下标取值的，存档少一个键就会把整页打成 KeyError（点一下就用不了）。
+    """
+    from ziduan import empty_product
+
     data = json.loads(Path(path).read_text(encoding="utf-8"))
-    # 补齐 images/composite 字段（导出时丢失，重置为空）
-    for row in data.get("stage1", {}).get("sku_rows", []):
+    if not isinstance(data, dict):
+        raise ValueError("存档格式错误：顶层必须是 JSON 对象")
+
+    # 用 EMPTY_PRODUCT 的深拷贝打底，保证加载结果始终是"完整 schema"
+    defaults = empty_product()
+    raw_s1 = data.get("stage1")
+    stage1 = {**defaults["stage1"], **(raw_s1 if isinstance(raw_s1, dict) else {})}
+    rows = stage1.get("sku_rows")
+    rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+    for row in rows:
+        # 补齐 images/composite 字段（导出时丢失，重置为空）
         row["images"]    = []
         row["sku_image"] = None
-        row.pop("_image_count", None)
-    data["stage2"]["image_impression"] = {}
+        row.pop("_image_count", None)       # 记录字段不渗进内存态（与 ziduan.load_product 对称）
+        row.pop("_sku_image_count", None)
+    stage1["sku_rows"] = rows
+
+    raw_s2 = data.get("stage2")
+    stage2 = {**defaults["stage2"], **(raw_s2 if isinstance(raw_s2, dict) else {})}
+    stage2["image_impression"] = {}
+
+    data["stage1"] = stage1
+    data["stage2"] = stage2
     return data
 
 

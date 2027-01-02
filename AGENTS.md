@@ -379,7 +379,7 @@ PY
 | M-04 | 重复实现 | 中转上传 / SSE 解析 / 视频工作流 份数 | 人工盘点 | **4 / 2 / 2** | 1 / 1 / 1 | INT |
 | M-05 | 代码卫生 | 未使用 import 数 / 纯 `pass` except 数 / `print` 数 | `ruff` + AST 脚本 | **13 / 9 / 59**（T1-3 实测：ruff 最小规则集存量 131 条已按文件冻结；F401 13 条中含 app.py 8 个未使用导入） | 0 / 0 / 0 | QA |
 | M-06 | 测试覆盖 | 分母 A（逻辑层，12 个模块）行+分支覆盖；`app.py` 单独计分 | `pytest --cov`（CI 门禁） | **分母 A 98%**（1087/1110 行，23 行未覆盖）/ **`app.py` 92%**（1293 行，106 未覆盖） | 分母 A ≥ 80%，`app.py` ≥ 60% | QA |
-| M-07 | 测试数量 | `pytest --collect-only` 计数 | CI | **588**（默认路径 574 passed + perf 11 + e2e 3；演进 158→221→322→429→499→550→588） | ≥ 40 | QA |
+| M-07 | 测试数量 | `pytest --collect-only` 计数 | CI | **590**（默认路径 576 passed + perf 11 + e2e 3；演进 158→221→322→429→499→550→590） | ≥ 40 | QA |
 | M-08 | Streamlit 兼容 | 已移除/弃用 API 调用点 | `grep` + 冒烟 | **0**（阶段 0 已修 3 处） | 0 | UI |
 | M-09 | 生图并发 | 单次生成最大并发线程 | 代码审计 + 运行时打点 | **无上限**（12 张 = 12 线程） | 可配置，默认 3–5 | PERF |
 | M-10 | UI 阻塞 | 单次交互脚本阻塞时长 | Streamlit rerun 计时 | 视频阶段最长 **≈600s**（理论值，`120×5s`） | 长任务 0 阻塞，全部后台化 | PERF |
@@ -389,7 +389,7 @@ PY
 | M-14 | 可定位性 | 失败任务能否凭 `job_id` 还原调用链 | 抽检 | **否**（仅 print） | 是 | PERF |
 | M-15 | 配置健壮性 | 缺 env 时的暴露时机 | 手工演练 | **启动即提示**（阶段 0 已实现非阻断提示 + 可读报错） | 启动即 fail-fast + 可读提示 | INT |
 | M-16 | 更新可复现 | 干净环境安装后一次启动成功 | CI / 手工 | **已验证**（干净 `.venv` + lock 安装 → 测试/渲染/启动全通过） | 是 | QA |
-| M-17 | 测试分层 | 八层目录各自用例数（C-7 统计口径：单元 = `unit`+`contract`，集成 = `integration`+`data_consistency`，组件/E2E = `component`+`e2e`） | `pytest --collect-only` 逐目录计数 | **单元 163 / 组件 73 / 集成 162 / 契约 101 / E2E 3 / 数据一致性 51 / 性能 11 / 安全 24**；按 C-7 口径 **264 : 213 : 76** | 每层独立目录、不混放；C-7 配比仍差 6 : 3 : 1 | QA |
+| M-17 | 测试分层 | 八层目录各自用例数（C-7 统计口径：单元 = `unit`+`contract`，集成 = `integration`+`data_consistency`，组件/E2E = `component`+`e2e`） | `pytest --collect-only` 逐目录计数 | **单元 163 / 组件 74 / 集成 162 / 契约 101 / E2E 3 / 数据一致性 52 / 性能 11 / 安全 24**；按 C-7 口径 **264 : 214 : 77** | 每层独立目录、不混放；C-7 配比仍差 6 : 3 : 1 | QA |
 
 > `待采集` 表示当前无真实凭证与网络条件完成运行期测量（见 §8.2），**不得用估算值填入基线**。
 
@@ -505,8 +505,9 @@ PY
 
 | 2027-01-02 | **测试基线 P10（收口）完成**：覆盖率门禁进 CI（单 step 完成 `pytest --cov=… --cov=app --cov-branch --cov-report=` → `coverage report --include=<分母A> --fail-under=80` → `--include=app.py --fail-under=60`，阈值取计划目标而非实测值）；实测 **分母 A 98%**（1110 stmts / 23 miss / 360 branch / 3 partial）、**`app.py` 92% 行**（带分支 90%）；用例 **586**（默认 572 passed / perf 11 / e2e 3）、默认路径 **33.02s**、**10 连跑 0 失败**、死代理下仍 572 passed（离线）；产出根目录 `checklist.md`，AGENTS §7.1 的 M-06/M-07 已改实测值并新增 M-17 分层用例数。**未达标 2 项未下调阈值**：C-7 分层配比（口径统一为 单元=unit+contract、集成=integration+data_consistency、组件/E2E=component+e2e 后为 264 : 213 : 76 = 3.5 : 2.8 : 1，目标 6 : 3 : 1）、C-11 安全高危项（3 项已复现并固化，待 T5-3 修复）。**CI 首跑已验证通过**：run [53246140601](https://github.com/zenglingni/product-ai-listing-agent/actions/runs/53246140601)（commit `085fd78`），8 个步骤全 success，job 耗时 ≈98s | QA/ARCH | 已完成 |
 
-### 9.3 接口契约变更记录
+| 2027-01-02 | **存档读取器容错（"点一下就用不了"级缺陷）已修复**：实测存档放一份能被列出但结构残缺的 JSON（`stage2: null`、`sku_rows: null`），阶段一「📂 加载」（**无 try/except** 的 UI 路径）后下一次渲染抛 `KeyError: 'category'` → 整页堆栈、五阶段全不可用；同源还有 `load_product_base({"stage1": null})` → `AttributeError`、`load_product('{"stage1": null}')` → `TypeError`（app 只捕获 `ValueError`）。**修复**：`listing.load_product_base` 用 `ziduan.empty_product()` 默认结构打底再覆盖、null→空 dict、sku_rows 非列表→[]、行非 dict 丢弃、补 pop `_sku_image_count`、顶层非对象抛可读 `ValueError`；`ziduan.load_product` 的 `merge` 把 `null` 视为"未填写"并校验顶层类型。**验证**：`pytest -q` 574→**576 passed**（3 条锁定缺陷用例翻转 + 新增 1 条 AppTest 级回归），变异验证（去掉默认值打底 → 该用例立刻以 `KeyError: 'category'` 失败，还原后全绿），AppTest 手工复验 `exceptions: []`、`category: ''`，`ruff`/`mypy` 绿。**仍保留 5 项 P6 数据缺陷**（空 SKU key、`sku_code` 重复、库存类型漂移、`price` 不归一化、重复保存不幂等），均不阻断使用 | QA/ARCH | 已完成 |
 
+### 9.3 接口契约变更记录
 | 日期 | 接口 | 变更 | 批准人 |
 | --- | --- | --- | --- |
 | — | — | 暂无 | — |

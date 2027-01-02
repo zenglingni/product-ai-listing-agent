@@ -94,6 +94,35 @@ def test_阶段一选择存档并点击加载(make_app, build_product, sandbox):
     assert at.session_state["ai_generated"] is True
 
 
+def test_阶段一加载残缺存档不崩溃且补默认值(make_app, build_product, sandbox):
+    """测试场景：存档目录里放一份"能被列出但结构残缺"的存档
+                （`stage2` 为 null、`sku_rows` 为 null、stage1 只有 name_zh）。
+
+    验证点：P6 缺陷①修复后，「📂 加载」这一条**没有 try/except 的 UI 路径**不再把整页打成堆栈；
+             缺失键由 EMPTY_PRODUCT 补齐（app.py 后面按 `s1["category"]` 下标取值）。
+             这是"点一下就用不了"的直接防线：修复前下一步渲染必抛 KeyError: 'category'。
+
+    预期结果：无 exception；stage1.name_zh 为存档值，category/sku_rows 回落默认（""/[]）。
+    """
+    archive = sandbox / "products" / "product_残缺档_20270102_120000.json"
+    archive.write_text(json.dumps({
+        "saved_at": "2027-01-02 12:00:00",
+        "stage1": {"name_zh": "残缺档", "sku_rows": None},
+        "stage2": None,
+    }, ensure_ascii=False), encoding="utf-8")
+
+    at = make_app(build_product(rows=[])).run()
+    at.selectbox(key="s1_prod_sel").set_value("残缺档 (2027-01-02 12:00)").run()
+    at.button(key="s1_load").click().run()
+
+    assert not at.exception, at.exception[0].message
+    s1 = at.session_state["product"]["stage1"]
+    assert s1["name_zh"] == "残缺档"
+    assert s1["category"] == ""
+    assert s1["sku_rows"] == []
+    assert at.selectbox(key="s1_category")
+
+
 def test_阶段一保存与新建按钮(make_app, build_product, sandbox):
     """测试场景：点「💾 保存」把当前商品落盘，随后点「🗑 新建」清空。
 

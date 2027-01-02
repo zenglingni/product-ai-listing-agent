@@ -9,8 +9,8 @@
 
 ## 0. 一句话结论
 
-八层测试基线（L1 单元 / L2 组件 / L3 集成 / L4 契约 / L5 E2E / L6 数据一致性 / L7 性能 / L8 安全）已全部建成并落入仓库，逻辑层覆盖率 **98%**、`app.py` **92%**，全量 **588** 条用例、默认路径 **33s**、10 连跑 **0 失败**；覆盖率门禁已进 CI。
-**未达标 1 项**：C-7 分层配比（按 P10 决策把契约层并入单元层后重算为 264 : 213 : 76 = **3.5 : 2.8 : 1**，仍低于 6 : 3 : 1），未下调阈值，待人工决策（见 §5-1）。
+八层测试基线（L1 单元 / L2 组件 / L3 集成 / L4 契约 / L5 E2E / L6 数据一致性 / L7 性能 / L8 安全）已全部建成并落入仓库，逻辑层覆盖率 **98%**、`app.py` **92%**，全量 **590** 条用例、默认路径 **33s**、10 连跑 **0 失败**；覆盖率门禁已进 CI。
+**未达标 1 项**：C-7 分层配比（按 P10 决策把契约层并入单元层后重算为 264 : 214 : 77 = **3.4 : 2.8 : 1**，仍低于 6 : 3 : 1），未下调阈值，待人工决策（见 §5-1）。
 P7 发现的 3 项安全高危（`platform` 参数路径穿越等）已在 P10 之后修复并完成红→绿验证（见 §8）。
 
 ---
@@ -39,13 +39,13 @@ P7 发现的 3 项安全高危（`platform` 参数路径穿越等）已在 P10 �
 
 | ID | 指标 | 目标 | 实测 | 结论 |
 | --- | --- | --- | --- | --- |
-| C-1 | 逻辑层行覆盖（分母 A） | ≥ 80% | **98%**（1106/1129 行，23 行未覆盖） | **通过** |
-| C-2 | 逻辑层分支覆盖（分母 A） | ≥ 70% | **98%**（coverage 行+分支合并口径；364 分支中仅 3 个 partial） | **通过** |
+| C-1 | 逻辑层行覆盖（分母 A） | ≥ 80% | **98%**（1126/1150 行，24 行未覆盖） | **通过** |
+| C-2 | 逻辑层分支覆盖（分母 A） | ≥ 70% | **98%**（coverage 行+分支合并口径；370 分支中仅 4 个 partial） | **通过** |
 | C-3 | 核心模块行覆盖（`ziduan`/`listing`/`video_gen`/`config` 逐一） | ≥ 90% | `ziduan` 100% / `listing` 100% / `video_gen` 100% / `config` 100% | **通过** |
 | C-4 | UI 编排层行覆盖（`app.py`，AppTest 驱动） | ≥ 60% | **92%**（1293 stmts / 106 miss）；门禁同源分支口径 **90%** | **通过** |
 | C-5 | 关键路径分支必测 | 100% 分支 | `ziduan`/`listing`/`config`/`video_gen`/`image_gen` 的 partial branch 均为 **0** | **通过** |
-| C-6 | 用例总数 | ≥ 240 | **588**（默认 574 + perf 11 + e2e 3） | **通过** |
-| C-7 | 分层配比（单元 : 集成 : 组件/E2E） | ≥ 6 : 3 : 1 | **264 : 213 : 76 = 3.5 : 2.8 : 1**（口径按 P10 决策：单元 = `unit` 163 + `contract` 101；集成 = `integration` 162 + `data_consistency` 51；组件/E2E = `component` 73 + `e2e` 3） | **失败**（口径已统一，仍差 6:3:1，见 §5-1） |
+| C-6 | 用例总数 | ≥ 240 | **590**（默认 576 + perf 11 + e2e 3） | **通过** |
+| C-7 | 分层配比（单元 : 集成 : 组件/E2E） | ≥ 6 : 3 : 1 | **264 : 214 : 77 = 3.4 : 2.8 : 1**（口径按 P10 决策：单元 = `unit` 163 + `contract` 101；集成 = `integration` 162 + `data_consistency` 52；组件/E2E = `component` 74 + `e2e` 3） | **失败**（口径已统一，仍差 6:3:1，见 §5-1） |
 | C-8 | 全量执行时长（不含 E2E/perf） | ≤ 120s | **33.02s**（`time -p`：real 33.56s） | **通过** |
 | C-9 | Flaky 率（连续 10 次全量） | 0 失败 | **0 失败 / 10 次**（每次均 `572 passed, 1 skipped, 11 deselected`） | **通过** |
 | C-10 | 离线可执行性 | 无凭证/无网络时 100% 通过 | 把 `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY` 指向关闭端口 `127.0.0.1:9` 后仍 **572 passed**（35.54s） | **通过** |
@@ -84,14 +84,14 @@ TOTAL                       1110     23    360      3    98%
 | 层 | 目录 | 测试文件 | conftest | 用例数 | 执行方式 |
 | --- | --- | --- | --- | --- | --- |
 | L1 单元 | `tests/unit/` | 6 | — | 163 | 默认 |
-| L2 组件 | `tests/component/` | 7 | 1 | 73 | 默认 |
+| L2 组件 | `tests/component/` | 7 | 1 | 74 | 默认 |
 | L3 集成 | `tests/integration/` | 9 | 1 | 162 | 默认 |
 | L4 契约 | `tests/contract/` | 4 | — | 101 | 默认（样例 `tests/fixtures/` 18 份） |
 | L5 E2E | `tests/e2e/` | 1 | 1 | 3 | `-m e2e`（系统 `python3` + playwright） |
-| L6 数据一致性 | `tests/data_consistency/` | 3 | 1 | 51 | 默认 |
+| L6 数据一致性 | `tests/data_consistency/` | 3 | 1 | 52 | 默认 |
 | L7 性能 | `tests/perf/` | 1 | 1 | 11 | `-m perf`（默认排除） |
 | L8 安全 | `tests/security/` | 2 | — | 24 | 默认 |
-| **合计** | — | **33** | **5** | **588** | — |
+| **合计** | — | **33** | **5** | **590** | — |
 
 - 每层目录只放本层用例，**无混层**（对齐"每类测试独立对应专用测试文件"约束）。
 - 打桩纪律（grep 核验）：集成层 monkeypatch 目标只有 `requests`/`time`；组件层只替换 provider 边界与落盘目录（`llm`/`video_gen`/`image_gen`/`listing`/`cozedaihuo`/`capture`/`config`），**无任何 `setattr(app, …)`**。
@@ -104,7 +104,7 @@ TOTAL                       1110     23    360      3    98%
 | 编号 | 问题 | 处置 |
 | --- | --- | --- |
 | P1-12 | `export_product` 遇已上传 SKU 单图抛 `TypeError` | **已修复**（T1-1 发现 → 修复 → 103 passed 锁定） |
-| P6 × 8 | `load_product_base` 对显式 `null` 不宽容、`_sku_image_count` 未清理、空 SKU key 写入存档、双轴 `sku_code` 重复、库存类型漂移、`price` 不归一化、重复保存不幂等 | **已固化未修**（`test_已知缺陷_*`，待排期） |
+| P6 × 8 | `load_product_base` 对显式 `null` 不宽容、`_sku_image_count` 未清理、空 SKU key 写入存档、双轴 `sku_code` 重复、库存类型漂移、`price` 不归一化、重复保存不幂等 | **① ② ③ 已修复**（读取器容错 + 记录字段清理，见 §8-2）；其余 5 项仍固化待排期 |
 | P7 × 3 | `platform` 参数路径穿越（写穿目录）、反斜杠未中性化、超长类目名抛裸 `OSError` | **已修复**（2027-01-02，见 §8；用例已由"锁定缺陷"改为"断言已修复"） |
 | P9 × 1 | 「阶段一快捷加载覆盖 `on_change` 字段」 | AppTest 两条路径未复现，**不登记为缺陷**，待真实浏览器复核 |
 
@@ -112,9 +112,9 @@ TOTAL                       1110     23    360      3    98%
 
 ## 5. 未达标 / 待人工决策
 
-1. **C-7 分层配比未达标（264 : 213 : 76 = 3.5 : 2.8 : 1，目标 6 : 3 : 1）**
+1. **C-7 分层配比未达标（264 : 214 : 77 = 3.4 : 2.8 : 1，目标 6 : 3 : 1）**
    已按 2027-01-02 决策统一口径：**单元 = `unit` + `contract`**（契约层锁的是纯数据结构解析/序列化，不做跨模块串联、不落真实 I/O，性质同单元），**集成 = `integration` + `data_consistency`**，**组件/E2E = `component` + `e2e`**；用例一条未动。
-   统一口径后由 2.1 : 2.8 : 1 提升到 **3.5 : 2.8 : 1**，**仍低于 6 : 3 : 1**。按组件/E2E 76 条等比折算，达标还需单元层 **+192** 条（456）、集成层 **+15** 条（228）。
+   统一口径后由 2.1 : 2.8 : 1 提升到 **3.4 : 2.8 : 1**，**仍低于 6 : 3 : 1**。按组件/E2E 77 条等比折算，达标还需单元层 **+198** 条（462）、集成层 **+17** 条（231）。
    **未下调阈值**。剩余处置二选一，需再决策：(a) 按上述差额补单元层用例；(b) 走评审改写 C-7 目标并记录偏离理由（本仓库覆盖率已达 98%，配比属"投资结构"指标）。
 2. ~~**C-11 高危项未清零（3 项）**~~ → **已关闭（2027-01-02）**：3 项高危全部修复（`ziduan.safe_filename_segment` 统一中性化用户可控路径片段），对应用例由"锁定现状"翻转为"断言已修复"，详见 §8。
 3. **P9 未确认事项**：真实浏览器下快捷加载是否覆盖 `on_change` 字段，需人工在浏览器复看一眼（无阻塞）。
@@ -188,7 +188,31 @@ python -m coverage report --include="app.py" --fail-under=60
 - `pytest tests/security -q` → **24 passed**
 - 变异验证：删掉 `replace("\\", "_")` 后安全层立即 **2 failed**（报错点名 `product_\..\evil_...json` 仍含反斜杠）；还原后 24 passed
 - `ruff check .` → All checks passed；`mypy` → Success（2 files）
-- 覆盖率门禁：分母 A **98%**（1129 stmts / 23 miss / 364 branch）、`ziduan`/`listing`/`capture` 三个改动文件均 **100%**、`app.py` 90%（分支口径）—— 两条阈值（80% / 60%）均通过
+- 覆盖率门禁：分母 A **98%**（1150 stmts / 24 miss / 370 branch）、`ziduan`/`listing`/`capture` 三个改动文件均 **100%**、`app.py` 90%（分支口径）—— 两条阈值（80% / 60%）均通过
 - 手工复核：`platform="../escaped"` + `pdd_category="../../evil"` → 落盘 `_escaped__.._evil_<ts>.json`，`resolve()` 在 `LISTINGS_DIR` 内
 
 **未纳入本次修复（同文件域但不属"写穿目录"，仍按基线冻结）**：`image_gen._upload_image` 空地址静默返回 `None`（P1-6）、上传体积无上限（P3-2）、实拍图无条件外传（P3-1）—— 需产品决策，归 T5-2 / T5-3。
+
+---
+
+### 8-2. 第二个修复：存档读取器容错（"点一下就用不了"）
+
+**现象（修复前实测）**：存档里放一份结构残缺但**能被列出**的 JSON（`stage2: null`、`sku_rows: null`，stage1 只有 `name_zh`），在阶段一点「📂 加载」后，下一次渲染直接抛
+`KeyError: 'category'`（`app.py` 按 `s1["category"]` 下标取值）→ **整页堆栈、五阶段全部不可用**。
+这条路径**没有 try/except**，所以坏档会让软件"加载一次就废"。
+
+同源还有两处崩溃（函数级复现）：
+- `listing.load_product_base({"stage1": null})` → `AttributeError: 'NoneType' object has no attribute 'get'`
+- `ziduan.load_product('{"stage1": null}')` → `TypeError: 'NoneType' object is not subscriptable`（app 只捕获 `ValueError`，故同样打成堆栈）
+
+**修复**
+- [listing.load_product_base](file:///Users/zengzini/AIshop/product-ai-listing-agent/listing.py#L55-L89)：用 `ziduan.empty_product()` 的默认结构打底再覆盖存档值（缺键补默认）；`stage1`/`stage2` 为 `null`→空 dict、`sku_rows` 非列表→空列表、行非 dict→丢弃；同时补 pop `_sku_image_count`（与 `ziduan.load_product` 对称）；顶层非对象→可读 `ValueError`
+- [ziduan.load_product](file:///Users/zengzini/AIshop/product-ai-listing-agent/ziduan.py#L380-L416)：`null` 视为"未填写"（保留默认结构），顶层非对象→可读 `ValueError`
+
+**验证**
+- `pytest -q` → **576 passed**（3 条"锁定缺陷"用例翻转为"断言已修复"，另新增 1 条 AppTest 级回归：残缺档加载后无 exception 且 `category` 回落 `""`）
+- 变异验证：删掉 `EMPTY_PRODUCT` 默认值打底 → 该 AppTest 用例立刻失败，报错正是用户看到的 `KeyError: 'category'`；还原后全绿
+- 手工 UI 复验（AppTest）：加载残缺档后 `exceptions: []`、`category: ''`
+- `ruff` / `mypy` 绿
+
+**仍保留的 5 项 P6 数据缺陷**（不阻断使用，属数据正确性）：空 SKU key 写入存档、双轴 `sku_code` 重复、库存类型漂移、`price` 不归一化、重复保存不幂等。

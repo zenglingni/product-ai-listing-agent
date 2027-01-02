@@ -381,6 +381,8 @@ def load_product(json_str: str) -> dict:
         data = json.loads(json_str)
     except json.JSONDecodeError as e:
         raise ValueError(f"JSON 格式错误: {e}")
+    if not isinstance(data, dict):
+        raise ValueError("JSON 顶层必须是对象（实际是数组或标量）")
 
     # 以 EMPTY_PRODUCT 为基础深拷贝，再逐层覆盖
     # 显式标注 dict：EMPTY_PRODUCT 是异构字面量，deepcopy 会被推断为 dict[str, object]，
@@ -388,8 +390,14 @@ def load_product(json_str: str) -> dict:
     product: dict = copy.deepcopy(EMPTY_PRODUCT)
 
     def merge(base: dict, loaded: dict):
-        """loaded 里有的字段覆盖 base，base 有但 loaded 没有的保留默认值。"""
+        """loaded 里有的字段覆盖 base；`null` 视为"未填写"，保留 base 的默认结构。
+
+        显式 null 不能覆盖默认结构（P6 缺陷③，2027-01-02 修复）：否则后续对 None
+        做下标/迭代会抛 TypeError，导入一份手工改过的 JSON 就把整页打成堆栈。
+        """
         for k, v in loaded.items():
+            if v is None:
+                continue
             if k in base and isinstance(base[k], dict) and isinstance(v, dict):
                 merge(base[k], v)
             else:
@@ -398,11 +406,14 @@ def load_product(json_str: str) -> dict:
     merge(product, data)
 
     # ── stage1: sku_rows 补 images / sku_image 字段 ──
-    for row in product["stage1"]["sku_rows"]:
+    rows = product["stage1"].get("sku_rows")
+    rows = [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+    for row in rows:
         row["images"]    = []     # bytes 无法从 JSON 恢复，重置为空
         row["sku_image"] = None   # bytes 无法从 JSON 恢复，重置为空
         row.pop("_image_count", None)      # 清掉记录字段
         row.pop("_sku_image_count", None)  # 清掉记录字段
+    product["stage1"]["sku_rows"] = rows
 
     # ── stage2: 补 image_impression（加载后为空，需重新识图）──
     product["stage2"]["image_impression"] = {}
