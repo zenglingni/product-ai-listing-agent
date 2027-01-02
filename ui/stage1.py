@@ -11,6 +11,8 @@ import logging
 
 import streamlit as st
 
+import image_gen
+
 from listing import list_products, load_product_base, save_product
 from ui.common import MAPS_ROOT, _s1
 from ziduan import CATEGORY_OPTIONS, DEFAULT_STOCK, build_sku_matrix, make_sku_row
@@ -243,7 +245,6 @@ def render_stage1():
                         try:
                             import tempfile
                             import os
-                            from image_gen import generate_shot_images
                             # 把 bytes 写到临时文件
                             tmp_paths = []
                             for j, b in enumerate(row["images"]):
@@ -254,7 +255,7 @@ def render_stage1():
                             prompt = (f"{row['color']}款{s1.get('name_zh','')}，"
                                       "多视角细节合成，展示正面侧面背面及细节特写，"
                                       "白色背景，电商产品摄影，高清真实质感")
-                            paths = generate_shot_images(
+                            paths = image_gen.generate_shot_images(
                                 prompts=[prompt],
                                 ref_chars=tmp_paths,
                                 ref_scene=None,
