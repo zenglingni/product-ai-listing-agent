@@ -6,6 +6,13 @@
 # 测试框架（此前一直未声明，属 §9.2 遗留项）
 pytest==9.2.0
 
+# 覆盖率度量与门禁（测试基线体系建设 P0 引入，见 docs/test-plan.md §7-D2）
+pytest-cov==7.1.0
+coverage==7.18.1
+
+# 契约测试用 JSON Schema 校验（此前是 streamlit 的传递依赖，此处显式声明，见 docs/test-plan.md §7-D2）
+jsonschema==4.26.0
+
 # 静态检查（版本为 2027-01-01 在本机实测通过的版本）
 ruff==0.17.8
 mypy==2.5.0

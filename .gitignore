@@ -9,6 +9,12 @@ __pycache__/
 venv/
 .streamlit/secrets.toml
 
+# 覆盖率产物（P0 引入 pytest-cov 后产生）
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+
 # Local secrets
 .env
 .env.*
