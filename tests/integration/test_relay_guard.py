@@ -10,6 +10,7 @@ import llm
 
 
 def test_llm_未配置中转地址时报可读错误(monkeypatch):
+    """场景：`IMAGE_RELAY_URL` 为空 → 验证点：报错必须点名缺的配置键与修复位置 → 预期：RuntimeError 而非 MissingSchema。"""
     monkeypatch.setattr(llm, "IMAGE_RELAY_URL", "")
     with pytest.raises(RuntimeError) as exc:
         llm._upload_to_relay(b"\x89PNG\r\n", "a.png")

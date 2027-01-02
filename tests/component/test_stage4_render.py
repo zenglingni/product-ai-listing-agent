@@ -31,6 +31,7 @@ def _png_path(tmp_path: Path, name: str = PNG_NAME) -> str:
 
 
 def _stage4(make_app, build_product, with_image=True, **stage4):
+    """产出 stage=4 且 ai_generated=True 的 AppTest，stage4 用空模板叠加调用方覆盖值。"""
     s4 = empty_product()["stage4"]
     s4.update(stage4)
     product = build_product(stage2={"title_core": "女士手提包"}, stage4=s4,
@@ -95,6 +96,7 @@ def test_阶段四主图生成失败可重试(make_app, build_product, find_butt
     monkeypatch.setattr(llm, "call_llm_json", lambda *args, **kwargs: ["提示词"])
 
     def boom(**kwargs):
+        """模拟主图生图后端限流：抛 RuntimeError，验证 status 落 error 且可重试。"""
         raise RuntimeError("Ark 限流")
 
     monkeypatch.setattr(image_gen, "generate_shot_images", boom)
@@ -127,6 +129,7 @@ def test_阶段四详情图生成成功_banana引擎(make_app, build_product, fi
     calls = {}
 
     def fake_shot(**kwargs):
+        """替身 image_gen.generate_shot_images：记录入参并返回 tmp 里的真实 PNG，供断言 backend/size/提示词条数。"""
         calls.update(kwargs)
         return outs
 
@@ -156,6 +159,7 @@ def test_阶段四详情图生成失败可重试(make_app, build_product, find_b
     import image_gen
 
     def boom(**kwargs):
+        """模拟详情图生图因缺少参考图直接失败：抛 RuntimeError，验证 detail_images 落 error 并可重试。"""
         raise RuntimeError("无参考图可用")
 
     monkeypatch.setattr(image_gen, "generate_shot_images", boom)

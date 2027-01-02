@@ -1,7 +1,15 @@
-﻿# nano-banana 生图测试界面：支持参考图上传、批量生成和结果展示。
-"""
-banana_test.py — nano-banana 系列生图测试工具
-streamlit run banana_test.py
+﻿"""
+legacy/xj.py — nano-banana 系列生图试验台（已弃用，仅作历史参考）
+
+启动方式（仅供考古，不要在正式流程里跑）：
+    streamlit run src/legacy/xj.py
+
+已弃用：2027-01-02 B-1 归档（决策见 docs/AGENTS.md §9.1）。主链路的生图已改走火山方舟
+Ark（src/image_gen.py），本脚本与主应用无任何引用关系。
+
+约定：
+1. 本文件是 Streamlit 顶层脚本（import 即执行），不要在任何模块里 import 它；
+2. 本文件不参与 ruff / 覆盖率门禁（见 docs/test-plan.md §1.2），不在此新增代码。
 """
 import os
 import time

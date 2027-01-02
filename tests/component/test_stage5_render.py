@@ -24,6 +24,7 @@ PNG_BYTES = _png_bytes()
 
 
 def _stage5(make_app, build_product, with_image=True, **stage5):
+    """产出 stage=5 且 ai_generated=True 的 AppTest，stage2 预置标题与卖点、stage5 可被覆盖。"""
     s5 = empty_product()["stage5"]
     s5.update(stage5)
     product = build_product(stage2={"title_core": "女士手提包", "selling_points": ["头层质感", "大容量"]},
@@ -102,6 +103,7 @@ def test_阶段五口播文案生成失败提示(make_app, build_product, find_b
     import llm
 
     def boom(*args, **kwargs):
+        """模拟口播文案 LLM 调用失败（余额不足）：抛 RuntimeError，验证提示「生成失败」且脚本保持空。"""
         raise RuntimeError("模型余额不足")
 
     monkeypatch.setattr(llm, "call_llm", boom)

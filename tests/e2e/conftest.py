@@ -67,6 +67,7 @@ class StreamlitServer:
 
     @property
     def products_dir(self) -> Path:
+        """被测应用的商品存档目录（相对 CWD），即 tmp_path/output/products；断言零仓库污染时用它取实际落盘位置。"""
         return self.cwd / "output" / "products"
 
     def logs(self) -> str:
@@ -88,12 +89,14 @@ def _free_port() -> int:
 
 
 def _port_in_use(port: int) -> bool:
+    """探测本机端口是否还能连上，用于断言进程退出后端口确已释放、无残留实例。"""
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.settimeout(1.0)
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
 def _wait_port_released(port: int, timeout: float = PORT_FREE_TIMEOUT) -> bool:
+    """轮询等待端口真正释放（最多 10s），避免上一个用例的 streamlit 残留影响下个用例的动态端口分配。"""
     deadline = time.time() + timeout
     while time.time() < deadline:
         if not _port_in_use(port):
@@ -142,6 +145,7 @@ def _stop(server: StreamlitServer) -> None:
 
 
 def _child_env(clear_config: bool) -> dict[str, str]:
+    """复制当前 env 作为子进程环境；`clear_config=True` 时把 AI 服务键置空，稳定模拟「未配置」而不动 .env。"""
     env = dict(os.environ)
     if clear_config:
         for key in CONFIG_KEYS:
@@ -192,6 +196,7 @@ def streamlit_server(tmp_path: Path) -> Callable[..., StreamlitServer]:
     started: list[StreamlitServer] = []
 
     def _start(clear_config: bool = False) -> StreamlitServer:
+        """用 .venv 的 python 在 tmp_path 下真起一个 streamlit（动态端口 + 无文件监视），等健康检查通过后返回。"""
         port = _free_port()
         log_path = tmp_path / f"streamlit_{port}.log"
         log_fh = log_path.open("w", encoding="utf-8", errors="replace")
@@ -237,12 +242,14 @@ def streamlit_server(tmp_path: Path) -> Callable[..., StreamlitServer]:
 
 @pytest.fixture(scope="session")
 def _playwright():
+    """进程内只起一份 playwright 驱动（session 级），零付费调用、只驱动本地刚启动的 streamlit。"""
     with playwright_sync.sync_playwright() as p:
         yield p
 
 
 @pytest.fixture(scope="session")
 def _browser(_playwright):
+    """session 级共享一个 headless chromium，用完显式 close，避免残留浏览器进程拖慢收尾。"""
     browser = _playwright.chromium.launch(headless=True, args=["--no-sandbox"])
     try:
         yield browser

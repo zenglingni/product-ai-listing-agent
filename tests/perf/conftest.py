@@ -97,6 +97,7 @@ def measure(fn, *, inner=1, repeat=7, warmup=2):
     repeat: 迭代轮数；warmup: 预热轮数（不计入统计）。
     """
     def _once():
+        """跑一轮计时批次：内层循环调用 `inner` 次，把微秒级纯函数抬到可测量的毫秒级。"""
         for _ in range(inner):
             fn()
 
@@ -209,6 +210,7 @@ class BaselineStore:
     """基线读取/比对/记录。`record=True` 时只收集，session 结束时统一落盘。"""
 
     def __init__(self, path, record, threshold=None):
+        """装载基线文件与阈值（默认 fail 3.0× / warn 1.2×）：`record=True` 只收集不比对，基线永不由手写产生。"""
         self.path = Path(path)
         self.record = record
         self.metrics = {}

@@ -211,6 +211,7 @@ def test_阶段一生成合成图按钮走banana后端(make_app, build_product, 
 
     def fake_shot(prompts, ref_chars, ref_scene=None, upload_server="",
                   backend="gptimage2", model="gpt-image-2", size="1:1"):
+        """替身 image_gen.generate_shot_images：记录调用参数并返回预置图片路径，避免真实调用生图后端。"""
         calls.update(prompts=prompts, backend=backend, ref_chars=ref_chars)
         return [str(out)]
 

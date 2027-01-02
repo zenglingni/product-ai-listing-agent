@@ -26,14 +26,33 @@ MAPS_ROOT = SRC_ROOT / "platform_maps"
 
 
 def _s1(field):
+    """把阶段一控件 `s1_<field>` 的当前值回写到 product["stage1"][field]。
+
+    控件 key 与字段名同名同前缀（`s1_`）是阶段一约定，故只需传字段名，
+    不用再显式传 key；这样每个字段的同步都是零样板的一行调用。
+    """
     st.session_state.product["stage1"][field] = st.session_state[f"s1_{field}"]
 
 
 def _s2(field):
+    """把阶段二控件 `s2_<field>` 的当前值回写到 product["stage2"][field]。
+
+    与 _s1 同构，前缀换成 `s2_`；阶段二字段（标题、卖点、描述等）逐个调用。
+    """
     st.session_state.product["stage2"][field] = st.session_state[f"s2_{field}"]
 
 
 def _s2_list(field, widget_key):
+    """把逗号分隔的文本控件值拆成列表，回写到 product["stage2"][field]。
+
+    用户输入习惯不统一，故同时兼容中文逗号 `，` 与英文逗号 `,`；
+    拆分后逐项 strip 并丢弃空项，避免产生 `["", ...]` 这类脏元素。
+    与 _s1/_s2 不同，这里的控件 key 不与字段名绑定（由调用方传 widget_key），
+    因为同一字段可能同时存在多个列表类控件。
+    Args:
+        field: 目标字段名，写入 product["stage2"][field]。
+        widget_key: 源控件在 session_state 中的 key。
+    """
     raw = st.session_state.get(widget_key, "")
     st.session_state.product["stage2"][field] = [
         x.strip() for x in raw.replace("，", ",").split(",") if x.strip()
@@ -41,6 +60,12 @@ def _s2_list(field, widget_key):
 
 
 def _selling_point(idx):
+    """把第 idx 条卖点控件 `s2_sp_<idx>` 的值写回 stage2.selling_points[idx]。
+
+    卖点按条编辑，控件 key 用下标而非字段名，故单独处理；写入前先把
+    列表长度补齐到 idx（补空串），保证越界下标也能安全落位，
+    不依赖调用方先扩好列表。
+    """
     pts = st.session_state.product["stage2"]["selling_points"]
     while len(pts) <= idx:
         pts.append("")

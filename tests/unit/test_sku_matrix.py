@@ -1,7 +1,21 @@
-"""build_sku_matrix 的特征测试（T1-1）。
+"""L1 单元层：`ziduan.build_sku_matrix` / `make_sku_row` / `_compose_axis2_sku_code` 的特征测试（T1-1 / A-1 / A-4）。
 
-锁定改造前的现有行为，用于后续重构的回归防线。
-注意：部分行为是"现状即契约"，即使不够理想也先锁住，改行为需另开任务。
+覆盖对象：`build_sku_matrix`（内存态 SKU 行 → 平台表单 sku_matrix 行）、
+`make_sku_row`（新建行与货号映射）、`_compose_axis2_sku_code`（第二轴货号后缀编排）。
+
+测试场景：1) 单轴：行数映射、拼单价 = 单买价 - 差值、空库存取默认、货号透传、
+非法价格回落原值、拼单价不为负、差值非法/小数；2) 双轴：笛卡尔积展开顺序、
+同色各尺寸价格一致、第二轴空列表退化为单轴、双轴分支的非法价格兜底；
+3) 边界：无 SKU 行、只给 sku_rows 的缺键输入、库存显式 "0"；4) `make_sku_row`
+的货号映射/未命中回落/无前缀/空参数/图片列表不共享；5) 货号后缀的 6 种边界。
+
+验证点与预期结果：锁定改造前的现有行为，作为后续重构的回归防线；部分行为是
+"现状即契约"（如 72h 降级、拼单价为 "0" 而非 "0.0"），即使不够理想也先锁住，
+改行为需另开任务。价格与库存均经归一化边界收敛为字符串（`None` → ""），
+`or DEFAULT_STOCK` 只拦空串、不得把 "0" 当空值。
+
+打桩边界（L1）：全部是纯函数，**不落盘、不调用 LLM、不发网络请求**；
+`_s1()` 只构造内存态 stage1 字典。
 """
 import pytest
 
@@ -9,6 +23,7 @@ from ziduan import DEFAULT_STOCK, build_sku_matrix, make_sku_row
 
 
 def _s1(**over):
+    """构造内存态 stage1 字典（两行 SKU、未启用第二轴），`**over` 覆盖单个键，用于验证 SKU 矩阵不变量。"""
     base = {
         "sku_rows": [
             {"color": "黑色", "sku_code": "BAG-BLK", "price": "89.00", "stock": ""},
@@ -25,6 +40,7 @@ def _s1(**over):
 # ── 单轴 ──────────────────────────────────────────────────────
 
 def test_单轴_每个SKU行产出一行():
+    """两个 SKU 行、未启用第二轴 → 逐行映射 → 产出 2 行且 axis1 顺序与输入一致，axis2 全部为空串。"""
     m = build_sku_matrix(_s1())
     assert len(m) == 2
     assert [r["axis1"] for r in m] == ["黑色", "白色"]
@@ -32,18 +48,21 @@ def test_单轴_每个SKU行产出一行():
 
 
 def test_单轴_拼单价为单买价减差值并保留两位():
+    """单买价 89.00、拼单价差值 1 → 计算拼单价 → 单买价原样、拼单价为 88.0（`round(x, 2)` 后 `str()` 的现状形态）。"""
     m = build_sku_matrix(_s1())
     assert m[0]["price"] == "89.00"
     assert m[0]["pin_price"] == "88.0"
 
 
 def test_单轴_库存为空时取默认库存():
+    """一行库存为空串、一行显式 50 → 走 `or DEFAULT_STOCK` → 空串取默认 9999，显式值原样保留。"""
     m = build_sku_matrix(_s1())
     assert m[0]["stock"] == str(DEFAULT_STOCK)
     assert m[1]["stock"] == "50"
 
 
 def test_单轴_货号原样传递():
+    """SKU 行自带货号 → 映射到平台 sku_matrix → 货号逐行原样透传（单轴不拼接后缀）。"""
     assert [r["sku_code"] for r in build_sku_matrix(_s1())] == ["BAG-BLK", "BAG-WHT"]
 
 
@@ -70,11 +89,13 @@ def test_单轴_拼单价不允许为负():
 
 
 def test_差值非法时按1元处理():
+    """拼单价差值填了非数字 "abc" → 差值解析失败 → 按 1 元兜底计算（89.00 - 1 = 88.0），不得抛异常。"""
     m = build_sku_matrix(_s1(pin_price_diff="abc"))
     assert m[0]["pin_price"] == "88.0"
 
 
 def test_差值可为小数():
+    """差值填 2.5（小数） → 正常参与减法 → 89.00 - 2.5 = 86.5，不做取整。"""
     m = build_sku_matrix(_s1(pin_price_diff="2.5"))
     assert m[0]["pin_price"] == "86.5"
 
@@ -82,6 +103,7 @@ def test_差值可为小数():
 # ── 双轴 ──────────────────────────────────────────────────────
 
 def test_双轴_按笛卡尔积展开():
+    """2 个颜色 × 3 个第二轴值 → 按笛卡尔积展开 → 共 6 行，且顺序为"外层颜色、内层尺寸"。"""
     m = build_sku_matrix(_s1(sku_axis2_name="尺寸", sku_axis2_values=["S", "M", "L"]))
     assert len(m) == 6
     assert [(r["axis1"], r["axis2"]) for r in m] == [
@@ -91,6 +113,7 @@ def test_双轴_按笛卡尔积展开():
 
 
 def test_双轴_同一颜色各尺寸价格一致():
+    """启用第二轴（S/M） → 同一颜色的多个尺寸行共享同一价格 → 每个 axis1 下的 (单买价, 拼单价) 集合大小为 1（价格只由颜色行决定）。"""
     m = build_sku_matrix(_s1(sku_axis2_values=["S", "M"]))
     by_axis1 = {}
     for r in m:
@@ -99,6 +122,7 @@ def test_双轴_同一颜色各尺寸价格一致():
 
 
 def test_双轴_第二轴值为空列表时退化为单轴():
+    """填了第二轴名称但值列表为空（用户半填状态） → 不得展开成 0 行 → 退化为单轴，2 行且 axis2 全为空串。"""
     m = build_sku_matrix(_s1(sku_axis2_name="尺寸", sku_axis2_values=[]))
     assert len(m) == 2
     assert all(r["axis2"] == "" for r in m)
@@ -107,6 +131,7 @@ def test_双轴_第二轴值为空列表时退化为单轴():
 # ── 边界 ──────────────────────────────────────────────────────
 
 def test_无SKU行返回空列表():
+    """stage1 的 sku_rows 为空（尚未建规格） → 不做任何展开 → 返回空列表而非抛异常。"""
     assert build_sku_matrix(_s1(sku_rows=[])) == []
 
 

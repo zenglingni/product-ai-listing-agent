@@ -15,16 +15,19 @@ class _ConcurrencyProbe:
     """统计"同时在跑"的 worker 数量峰值，用于验证线程池上限是否生效。"""
 
     def __init__(self):
+        """初始化线程锁、当前在跑的 worker 数与历史峰值。"""
         self._lock = threading.Lock()
         self.current = 0
         self.peak = 0
 
     def enter(self):
+        """worker 进入临界区：在跑数 +1 并刷新峰值（峰值即并发上限是否生效的证据）。"""
         with self._lock:
             self.current += 1
             self.peak = max(self.peak, self.current)
 
     def leave(self):
+        """worker 退出临界区：在跑数 -1。"""
         with self._lock:
             self.current -= 1
 
@@ -36,6 +39,7 @@ def _stub_worker(probe, delays=None, fail_indexes=()):
     """
     def worker(index, prompt, model, size, q, ref_urls=None,
                backend="gptimage2", ref_paths=None):
+        """假 `_worker`：按 delays 延时后把 {index, url} 压入队列，失败下标填 None。"""
         probe.enter()
         try:
             time.sleep((delays or {}).get(index, 0.01))

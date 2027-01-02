@@ -13,11 +13,13 @@ ARK_HOST = "https://ark.fake.test/api/v3"
 
 class _Resp:
     def __init__(self, payload=None, status_code=200, text=""):
+        """记录假 Ark 响应的 JSON 体、状态码与文本（模拟方舟出图接口的返回）。"""
         self._payload = payload
         self.status_code = status_code
         self.text = text
 
     def json(self):
+        """返回预置 JSON 体，模拟方舟的成功响应解析。"""
         return self._payload
 
 
@@ -31,6 +33,7 @@ def ark(monkeypatch):
     calls = []
 
     def fake_post(url, **kwargs):
+        """替身 `requests.post`：记录请求并固定返回一张 Ark 出图 URL。"""
         calls.append({"url": url, "kwargs": kwargs})
         return _Resp({"data": [{"url": "https://cdn.fake/a.png"}]}, 200)
 
@@ -39,6 +42,7 @@ def ark(monkeypatch):
 
 
 def test_未配置ARK密钥时不发请求(monkeypatch):
+    """场景：ARK_API_KEY 为空 → 验证点：未配置的 provider 必须整段跳过 → 预期：返回 None 且零 POST。"""
     calls = []
     monkeypatch.setattr(image_gen, "ARK_API_KEY", "")
     monkeypatch.setattr(image_gen.requests, "post",
@@ -48,6 +52,7 @@ def test_未配置ARK密钥时不发请求(monkeypatch):
 
 
 def test_请求结构与返回URL(ark):
+    """场景：Ark 正常出图 → 验证点：URL/鉴权/模型/prompt/size/response_format/watermark 全部就位 → 预期：返回 data[0].url。"""
     assert image_gen._call_ark("画一个红色手提包") == "https://cdn.fake/a.png"
 
     call = ark[0]
@@ -63,6 +68,7 @@ def test_请求结构与返回URL(ark):
 
 
 def test_单张参考图传字符串_多张传列表(ark):
+    """场景：参考图 1 张 vs 2 张 → 验证点：Ark 的 image 字段类型必须随数量切换 → 预期：单张为 str、多张为 list。"""
     image_gen._call_ark("画图", ["https://cdn.fake/r1.png"])
     image_gen._call_ark("画图", ["https://cdn.fake/r1.png", "https://cdn.fake/r2.png"])
 
@@ -73,18 +79,22 @@ def test_单张参考图传字符串_多张传列表(ark):
 
 @pytest.mark.parametrize("status", [401, 404, 429, 500])
 def test_非200返回None并记录错误(ark, monkeypatch, status):
+    """场景：Ark 返回 401/404/429/500 → 验证点：非 200 不得抛给调用方而要让降级链继续 → 预期：返回 None。"""
     monkeypatch.setattr(image_gen.requests, "post",
                         lambda url, **kw: _Resp({"error": "x"}, status, text="err body"))
     assert image_gen._call_ark("画图") is None
 
 
 def test_200但无data返回None(ark, monkeypatch):
+    """场景：Ark 返回 200 但 data 为空 → 验证点：结构漂移不能当成功 → 预期：返回 None 交给下一级 provider。"""
     monkeypatch.setattr(image_gen.requests, "post", lambda url, **kw: _Resp({"data": []}))
     assert image_gen._call_ark("画图") is None
 
 
 def test_网络异常返回None(ark, monkeypatch):
+    """场景：requests 抛 ConnectionError → 验证点：网络异常必须收敛为 None 而非冒泡 → 预期：返回 None。"""
     def boom(url, **kw):
+        """替身 `requests.post`：模拟 Ark 域名不可达。"""
         raise requests.exceptions.ConnectionError("down")
 
     monkeypatch.setattr(image_gen.requests, "post", boom)
@@ -108,6 +118,7 @@ def test_参考图本地内联data_url(ark, tmp_path):
 
 
 def test_本地参考图不可读时回退公网URL(ark, tmp_path):
+    """场景：ref_paths 指向不存在的文件 → 验证点：内联失败必须回落已有 ref_urls → 预期：image 等于该公网 URL。"""
     image_gen._call_ark("画图", ref_urls=["https://cdn.fake/r1.png"],
                         ref_paths=[str(tmp_path / "不存在.png")])
     assert ark[0]["kwargs"]["json"]["image"] == "https://cdn.fake/r1.png"
@@ -120,6 +131,7 @@ def test_无上传服务器时参考图走内联而非退回普通生图(monkeyp
     seen = {}
 
     def fake_ark(prompt, ref_urls=None, ref_paths=None):
+        """替身 `_call_ark`：记录收到的 ref_paths，模拟 Ark 直接出图成功。"""
         seen["paths"] = ref_paths
         return "https://cdn.fake/a.png"
 

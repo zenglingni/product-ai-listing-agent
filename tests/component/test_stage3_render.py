@@ -41,6 +41,7 @@ PARSED_CAPTURE = {
 
 
 def _stage3(make_app, build_product, form_generated=True, **stage3):
+    """产出 stage=3 且 ai_generated=True 的 AppTest；form_generated 控制表单已填/未填两态。"""
     s3 = {"platform": "pdd", "pdd_category": PDD_CATEGORY}
     s3.update(stage3)
     product = build_product(stage2={"title_core": "女士手提包"}, stage3=s3)
@@ -209,6 +210,7 @@ def test_阶段三一键填写解析失败与接口异常(make_app, build_produc
     import llm
 
     def bad_json(*args, **kwargs):
+        """模拟 LLM 输出非 JSON：抛 ValueError，触发「解析失败」分支。"""
         raise ValueError("模型输出不是 JSON")
 
     monkeypatch.setattr(llm, "call_llm_json", bad_json)
@@ -220,6 +222,7 @@ def test_阶段三一键填写解析失败与接口异常(make_app, build_produc
     assert at.session_state["product"]["stage3"]["pdd"]["form_generated"] is False
 
     def http_error(*args, **kwargs):
+        """模拟 LLM 接口层 5xx：抛 RuntimeError，验证走通用「接口错误」分支而非解析分支。"""
         raise RuntimeError("500 Internal Server Error")
 
     monkeypatch.setattr(llm, "call_llm_json", http_error)
@@ -304,6 +307,7 @@ def test_阶段三识图提取失败给出错误提示(make_app, build_product, 
     monkeypatch.setattr(capture, "MAPS_DIR", maps)
 
     def boom(**kwargs):
+        """模拟识图 provider 抛错（限流），验证异常被捕获且不落盘字段定义文件。"""
         raise RuntimeError("模型限流")
 
     monkeypatch.setattr(llm, "call_llm_vision_json", boom)

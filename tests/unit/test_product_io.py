@@ -1,8 +1,25 @@
-"""product 序列化/恢复的特征测试（T1-1）：export_product 与 load_product。
+"""L1 单元层：product 序列化/恢复与存档读写的特征测试（T1-1 / P2 / A-2 / C-3 / C-5）。
 
-另含 listing.py 的存档读写用例（P2 单元层补充）：商品存档与上架存档的
-保存 / 列举 / 加载，全部通过 monkeypatch 把存档目录重定向到 tmp_path，
-不触碰仓库 output/。
+覆盖对象：`ziduan.export_product` / `ziduan.load_product`（内存态 ↔ 导出 JSON），
+`listing` 的商品存档（`save_product` / `list_products` / `load_product_base`）与
+上架存档（`save_listing` / `list_listings` / `load_listing`），以及索引缓存
+（`_load_json_cached` / `_JSON_CACHE` / `clear_index_cache` / `INDEX_CACHE_MAX`）。
+
+测试场景：1) 导出：图片 bytes 清空并记张数、丢弃识图结果、running→idle 而 error
+保留、不修改原对象；2) 恢复：非法 JSON、空对象、缺字段、本地图片丢失/存在两类
+分支、识图结果置空；3) 存档：落盘字段契约、文件名清洗与缺名兜底、列举倒序与
+损坏 JSON 跳过、保存→加载往返；4) 缓存：未变更不重解析、写回必失效、删档要清理、
+`clear_index_cache` 后强制重读、商品/上架共用缓存互不干扰、LRU 上限与兄弟目录
+前缀隔离。
+
+验证点与预期结果：bytes 永不进 JSON（改为只记张数 `_image_count` 并在读回时清掉）；
+库存等"出/入内存"字段在存档链路被归一化（整数落盘、字符串读回）；列举类接口
+对单条坏档必须降级而不是整体失败；缓存的语义是"内容一致 + 不重复解析"，任何一种
+缓存引入的读旧值/漏清理都会在这里失败。
+
+打桩边界（L1）：一律 monkeypatch 把 `listing.PRODUCTS_DIR` / `LISTINGS_DIR` 与
+缓存指向 `tmp_path`，**不写仓库 output/**；不发任何网络请求、不调用 LLM；
+需要断"是否重解析"时只对 `json.loads` 计数打桩。
 """
 import json
 from pathlib import Path
@@ -14,6 +31,7 @@ from ziduan import EMPTY_PRODUCT, DEFAULT_STOCK, empty_product, export_product, 
 
 
 def _product_with_sku(**row_over):
+    """构造单 SKU 行的内存态产品字典，`**row_over` 覆盖该行字段；纯内存对象，落盘交给被测函数自己去做。"""
     p = empty_product()
     row = {
         "color": "黑色", "sku_image": None, "images": [b"a", b"b"],
@@ -28,6 +46,7 @@ def _product_with_sku(**row_over):
 # ── export_product ────────────────────────────────────────────
 
 def test_导出清空图片bytes并记录张数():
+    """内存态 SKU 行带 2 张参考图 bytes、未上传 SKU 图 → 导出为 JSON → images 清空为 []、sku_image 置 None，并以 _image_count=2 / _sku_image_count=0 记录"曾经有几张"。"""
     data = json.loads(export_product(_product_with_sku()))
     row = data["stage1"]["sku_rows"][0]
     assert row["images"] == []
@@ -46,6 +65,7 @@ def test_导出已上传SKU图不再崩溃():
 
 
 def test_导出丢弃识图结果():
+    """stage2 已有识图结果 image_impression → 导出 JSON → stage2 中不含该键（识图结果依赖实拍图，属临时产物不入库）。"""
     p = _product_with_sku()
     p["stage2"]["image_impression"] = {"material_guess": "PU"}
     data = json.loads(export_product(p))
@@ -53,6 +73,7 @@ def test_导出丢弃识图结果():
 
 
 def test_导出把running状态重置为idle():
+    """SKU 主图条目与详情图的状态都是 running（导出时仍在跑） → 导出 JSON 把 running 重置为 idle → 两个位置都读回 idle（避免重进页面就一直转圈）。"""
     p = _product_with_sku()
     p["stage4"]["sku_main_images"] = [{"color": "黑色", "status": "running", "image_paths": []}]
     p["stage4"]["detail_images"] = {"status": "running", "image_paths": []}
@@ -62,6 +83,7 @@ def test_导出把running状态重置为idle():
 
 
 def test_导出保留error状态():
+    """详情图状态是 error 且带错误文本 → 导出 JSON → error 状态与 error 文本都原样保留（只有 running 属于"进程内状态"需要重置）。"""
     p = _product_with_sku()
     p["stage4"]["detail_images"] = {"status": "error", "image_paths": [], "error": "boom"}
     data = json.loads(export_product(p))
@@ -70,6 +92,7 @@ def test_导出保留error状态():
 
 
 def test_导出不修改原product对象():
+    """对同一 product 调用导出 → 导出必须深拷贝后再改写 → 原对象里的图片 bytes 与 image_impression 仍在（否则导出一次就丢了会话内数据）。"""
     p = _product_with_sku()
     export_product(p)
     assert p["stage1"]["sku_rows"][0]["images"] == [b"a", b"b"]
@@ -79,11 +102,13 @@ def test_导出不修改原product对象():
 # ── load_product ──────────────────────────────────────────────
 
 def test_非法JSON抛ValueError():
+    """喂入一段非法 JSON 文本 → load_product 解析 → 抛 ValueError（由 JSONDecodeError 转成对调用方更明确的类型），不得静默返回空商品。"""
     with pytest.raises(ValueError):
         load_product("{not json}")
 
 
 def test_空对象恢复为完整默认结构():
+    """读入 "{}"（空存档/首次启动） → 按默认结构补齐 → 顶层与 stage1/stage4 的键集合都等于 EMPTY_PRODUCT 对应层级。"""
     p = load_product("{}")
     assert set(p) == set(EMPTY_PRODUCT)
     assert set(p["stage1"]) == set(EMPTY_PRODUCT["stage1"])
@@ -91,6 +116,7 @@ def test_空对象恢复为完整默认结构():
 
 
 def test_缺失字段用默认值补齐():
+    """存档只写了 stage1.name_zh（旧版本或手改档） → 逐层合并默认值 → 已有值保留，未出现的键取默认（sku_axis1_name="颜色"、title_core=""）。"""
     p = load_product(json.dumps({"stage1": {"name_zh": "只有名字"}}))
     assert p["stage1"]["name_zh"] == "只有名字"
     assert p["stage1"]["sku_axis1_name"] == "颜色"
@@ -98,6 +124,7 @@ def test_缺失字段用默认值补齐():
 
 
 def test_恢复后图片bytes为空且清掉张数记录():
+    """先导出（bytes→计数）再读回 → 读回时把计数记录清掉 → images=[]、sku_image=None 且两个 _*_count 键都不存在（避免脏字段写回表单）。"""
     raw = export_product(_product_with_sku(sku_image=b"\x89PNG"))
     p = load_product(raw)
     row = p["stage1"]["sku_rows"][0]
@@ -108,12 +135,14 @@ def test_恢复后图片bytes为空且清掉张数记录():
 
 
 def test_恢复后识图结果为空():
+    """存档 stage2 带识图结果 image_impression → 读回 → 识图结果被清空为 {}（重传实拍图后需重新识别），同时不得丢掉 title_core。"""
     p = load_product(json.dumps({"stage2": {"image_impression": {"a": 1}, "title_core": "t"}}))
     assert p["stage2"]["image_impression"] == {}
     assert p["stage2"]["title_core"] == "t"
 
 
 def test_恢复后本地图片丢失则重置为idle(tmp_path):
+    """详情图状态 done 但 image_paths 指向的文件已不存在（tmp_path 下不存在） → 读回时判定图片丢失 → 状态回 idle，路径与 url 一并清空。"""
     p = empty_product()
     p["stage4"]["detail_images"] = {
         "status": "done", "image_paths": [str(tmp_path / "不存在.png")], "image_urls": ["http://x"],
@@ -126,6 +155,7 @@ def test_恢复后本地图片丢失则重置为idle(tmp_path):
 
 
 def test_恢复后本地图片存在则保留状态(tmp_path):
+    """详情图状态 done 且 image_paths 指向的文件真实存在 → 读回时判定图片可用 → 状态与路径原样保留（不得因为"检查过路径"就重置已生成的图）。"""
     f = tmp_path / "ok.png"
     f.write_bytes(b"x")
     p = empty_product()
@@ -136,6 +166,7 @@ def test_恢复后本地图片存在则保留状态(tmp_path):
 
 
 def test_恢复后sku主图图片丢失则重置(tmp_path):
+    """SKU 主图条目状态 done 但本地文件不存在 → 读回时对 sku_main_images 走同一套存在性检查 → 该条状态回 idle、image_paths 清空。"""
     p = empty_product()
     p["stage4"]["sku_main_images"] = [{
         "color": "黑色", "status": "done",
@@ -147,6 +178,7 @@ def test_恢复后sku主图图片丢失则重置(tmp_path):
 
 
 def test_导出再恢复后库存保持整数():
+    """内存态库存 "12"（字符串） → export_product 再 load_product 往返 → 两层都不做整数化，库存仍是字符串 "12"；顺带锁住 DEFAULT_STOCK 未被改动（9999）。"""
     raw = export_product(_product_with_sku(stock="12"))
     restored = load_product(raw)
     assert restored["stage1"]["sku_rows"][0]["stock"] == "12"
@@ -215,6 +247,7 @@ def archive(monkeypatch, tmp_path):
 
 
 def _write_json(path: Path, payload: dict | str) -> Path:
+    """把 dict 或原始字符串直接写成 UTF-8 文件（字符串用于故意造坏 JSON），返回该路径供被测函数读取。"""
     text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
     path.write_text(text, encoding="utf-8")
     return path
@@ -405,6 +438,7 @@ def test_加载商品存档非法JSON抛JSONDecodeError(archive):
 # ── listing.py：上架存档 ──────────────────────────────────────
 
 def _s3(**over):
+    """构造内存态 stage3（上架）字典：pdd 平台 + 带 "/"、">" 的类目全名，用于验证存档文件名清洗。"""
     base = {
         "platform": "pdd",
         "pdd_category": "箱包皮具/女包/男包 > 女包 > 手提包",
@@ -568,6 +602,7 @@ def test_存档未变更时列表不重复解析(tmp_path, monkeypatch):
     real_loads = json.loads
 
     def counting_loads(text, *args, **kwargs):
+        """包一层 json.loads 并计数，用来证明缓存命中时没有重复解析（只计数，不改解析结果）。"""
         calls["n"] += 1
         return real_loads(text, *args, **kwargs)
 
@@ -635,6 +670,7 @@ def test_清空缓存后强制重读磁盘(tmp_path, monkeypatch):
     real_loads = json.loads
 
     def counting_loads(text, *args, **kwargs):
+        """包一层 json.loads 并计数，用于验证 clear_index_cache 后必须重新解析。"""
         calls["n"] += 1
         return real_loads(text, *args, **kwargs)
 
@@ -733,6 +769,7 @@ def test_被淘汰的存档再次访问仍返回正确内容(tmp_path, monkeypat
     real_loads = json.loads
 
     def counting_loads(text, *args, **kwargs):
+        """包一层 json.loads 并计数，用于验证 LRU 淘汰后仍会重新解析、不返回脏副本。"""
         calls["n"] += 1
         return real_loads(text, *args, **kwargs)
 

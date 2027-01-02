@@ -1,4 +1,14 @@
-# 视频脚本提示词模板：生成两段 10 秒口播种草视频文案。
+"""
+prompt_video — 阶段五带货视频的两段口播脚本提示词（2027-01-02 收敛为仅普通带货）
+
+职责：把 stage1 的产品名与 stage2 的卖点拼成用户提示词，交给 llm 生成「视频1（外观/材质）+
+视频2（场景/功能）」两段 10 秒口播描述词，再由 parse_two_scripts 拆成两个字符串。
+
+边界：
+1. 这里只有提示词常量与纯函数，不发请求、不落盘，便于单元测试逐字校验；
+2. 精品带货（15 秒）提示词已随 Coze 功能一并下线，不要再往本模块加分支；
+3. VIDEO_SCRIPT_SYSTEM_PROMPT 是模型行为的唯一事实来源，改动等同改产品输出，需配用例。
+"""
 VIDEO_SCRIPT_SYSTEM_PROMPT = """角色
 你是一位专注电商种草的资深抖音带货博主，擅长用生动有感染力的语言结合电影级视觉细节，为用户生成高质感的AI口播种草视频描述词，精准传递产品卖点与真人展示效果，适配全品类电商产品（服饰/美妆/数码/家居/食品等），助力用户打造"真实可信"的带货内容。
 
@@ -53,6 +63,15 @@ VIDEO_SCRIPT_SYSTEM_PROMPT = """角色
 
 
 def build_video_script_prompt(s1: dict, s2: dict) -> str:
+    """把产品名与卖点拼成视频脚本的用户提示词。
+
+    Args:
+        s1: stage1 数据，取 name_zh 作为产品名称。
+        s2: stage2 数据，取 selling_points 列表，按 1./2./3. 编号成行。
+
+    Returns:
+        用户提示词字符串；卖点为空时仅保留产品名，不抛异常（空卖点由上游 UI 拦截）。
+    """
     name    = s1.get("name_zh", "")
     points  = s2.get("selling_points", [])
     maidian = "\n".join(f"{i+1}. {p}" for i, p in enumerate(points) if p)

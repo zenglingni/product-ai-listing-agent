@@ -27,5 +27,7 @@ logging.basicConfig(level=logging.INFO,
 from ui.pipeline import main  # noqa: E402  必须在 load_dotenv 之后导入，才能读到 .env
 
 
+# 仅以脚本方式（`streamlit run src/app.py` / `python src/app.py`）启动时进入；
+# 被测试 `AppTest.from_file` 导入时不会走到这里，界面由 AppTest 自行驱动渲染。
 if __name__ == "__main__":
     main()

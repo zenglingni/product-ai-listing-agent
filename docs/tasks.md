@@ -124,6 +124,6 @@
 
 ## D-1 收口
 
-- **动作**：全量测试 + 两条覆盖率门禁 + `ruff`/`mypy`/`compileall`；`pytest -m perf` 前后对比表；回填 [checklist.md](../checklist.md)、[AGENTS.md](../AGENTS.md) §7.1/§9.2；提交。
+- **动作**：全量测试 + 两条覆盖率门禁 + `ruff`/`mypy`/`compileall`；`pytest -m perf` 前后对比表；回填 [checklist.md](checklist.md)、[AGENTS.md](AGENTS.md) §7.1/§9.2；提交。
 - **验收**：AC-1 ~ AC-8 逐项给出 通过/失败/未验证。
 - **如实标注**：`git push` 与 CI 若因无网络无法执行，写「未验证」并给出原因。

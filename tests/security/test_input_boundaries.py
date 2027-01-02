@@ -89,14 +89,17 @@ class _FakeResponse:
     """最小 requests.Response 替身：控制 status_code / json() / raise_for_status()。"""
 
     def __init__(self, status_code: int = 200, payload: dict | None = None, text: str = ""):
+        """按需设定状态码与响应体，模拟各类 provider/中转返回（含 401 这种异常路径）。"""
         self.status_code = status_code
         self._payload = payload if payload is not None else {}
         self.text = text
 
     def json(self) -> dict:
+        """回放预设响应体，替代真实的 requests.Response.json()，全程零网络。"""
         return self._payload
 
     def raise_for_status(self) -> None:
+        """模拟 requests 的状态码检查：<400 直接返回，否则抛带 URL 的 HTTPError，用于验证错误信息不泄密。"""
         if self.status_code < 400:
             return
         raise requests.exceptions.HTTPError(
@@ -197,6 +200,7 @@ def test_中转未配置时_llm立即抛可读错误且不发请求(monkeypatch)
     import llm
 
     def _bomb(*args, **kwargs):
+        """模拟 requests.post 的地雷替身：一旦被调用就失败，用来证明失败路径没有发出网络请求。"""
         raise AssertionError("未配置中转地址时不应发起任何网络请求")
 
     monkeypatch.setattr(llm, "IMAGE_RELAY_URL", "")
@@ -240,6 +244,7 @@ def test_已知缺口_实拍图无条件外传且无开关(monkeypatch):
     calls: list[tuple[str, dict]] = []
 
     def fake_post(url, **kwargs):
+        """模拟 requests.post：按 URL 分流回放「中转上传 / chat 补全」两种响应，并记录外传内容以验证上传边界。"""
         calls.append((url, kwargs))
         if url == relay_url:
             return _FakeResponse(200, {"url": "https://cdn.example.com/fake.png"})
@@ -283,6 +288,7 @@ def test_LLM_HTTP失败信息不泄露api_key(monkeypatch):
     sent_headers: list[dict] = []
 
     def fake_post(url, **kwargs):
+        """模拟返回 401 的 requests.post：记录请求头以证明凭据确实发出，再抛 HTTPError 供验证异常不泄密。"""
         sent_headers.append(kwargs.get("headers", {}))
         return _FakeResponse(401, {}, text="Unauthorized")
 

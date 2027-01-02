@@ -7,6 +7,13 @@
 > 生成方式：只读静态盘点 + 本机实测命令（§1 每条均给出可复现命令），未执行任何新的业务代码
 > **路径快照说明（2027-01-02 目录重构）**：正文中的 `app.py`、`ui/`、`platform_maps/` 等为重构前路径，
 > 现状见 [AGENTS.md §0.1 目录结构](AGENTS.md#01-目录结构2027-01-02-目录重构后先看这张映射表)。
+> **当前基线（2027-01-02「注释工程 + 文档对齐」轮次复测，本节优先于正文各阶段记录）**：
+> 用例 **592** 条（unit 193 / component 70 / integration 135 / contract 101 / e2e 3 / data_consistency 55 / perf 11 / security 24）；
+> `.venv` 默认路径 `578 passed, 1 skipped, 11 deselected`，**12.78s**；带覆盖率采集 24.84s；死代理离线 12.99s；
+> `pytest -m perf` 11 passed / 0.84s；`python3 -m pytest tests/e2e -m e2e -q` 3 passed / 9.81s；
+> 分母 A **99%**（981 stmts / 4 miss / 302 branch / 4 partial）、分母 B **91%**（1343 stmts / 98 miss / 458 branch / 64 partial）。
+> 正文 §1~§8 为**带日期的历史阶段记录**（158 → 592 的增量），保留原值用于追溯，不再随代码演进改写。
+> 当前值以本节与 [checklist.md](checklist.md) §0/§2 为准。
 
 ---
 
@@ -53,7 +60,7 @@
 | `listing.py` | 106 | 存档读写 | `test_product_io.py` |
 | `config.py` | 74 | 配置声明 | `test_config.py` |
 
-> 2027-01-02 变更：`coze_workflow.py` / `cozedaihuo.py` / `coze_zhutu.py` 已随功能下线删除（决策见 [checklist.md](../checklist.md) §8-3），本表与分母 A 同步由 12 个模块收敛为 10 个。
+> 2027-01-02 变更：`coze_workflow.py` / `cozedaihuo.py` / `coze_zhutu.py` 已随功能下线删除（决策见 [checklist.md](checklist.md) §8-3），本表与分母 A 同步由 12 个模块收敛为 10 个。
 
 ### 1.3 现状 → 八层目标的缺口（Gap 表）
 
@@ -208,7 +215,7 @@
 | 重复保存不幂等 | 同一商品跨秒保存 2 次 → 产生 2 份存档（`..._110933.json`、`..._110934.json`） |
 
 - **能力缺口（非缺陷）**：仓库无 `SCHEMA_VERSION` 与迁移机制（AGENTS T2-4 未获批），本层只锁定当前"宽松读取"行为，未伪造迁移函数；T2-4 落地后对应用例应如期失败并改写。
-- **2027-01-02 更新（已修复 3 项）**：① `load_product_base` 对显式 `null` 崩溃、② `_sku_image_count` 未清理、③ `load_product` 遇 `null` 崩溃，均已修复并用 AppTest 级回归锁定（残缺档加载后不再抛 `KeyError: 'category'`）；其余 5 项（空 SKU key、`sku_code` 重复、库存类型漂移、`price` 不归一化、重复保存不幂等）仍为已知缺陷。详见 [checklist.md](../checklist.md) §8-2。
+- **2027-01-02 更新（已修复 3 项）**：① `load_product_base` 对显式 `null` 崩溃、② `_sku_image_count` 未清理、③ `load_product` 遇 `null` 崩溃，均已修复并用 AppTest 级回归锁定（残缺档加载后不再抛 `KeyError: 'category'`）；其余 5 项（空 SKU key、`sku_code` 重复、库存类型漂移、`price` 不归一化、重复保存不幂等）仍为已知缺陷。详见 [checklist.md](checklist.md) §8-2。
 
 ---
 
@@ -309,11 +316,11 @@
 **未达标 1 项（未下调阈值，待人工决策）**
 1. **C-7 分层配比**：按 P10 决策统一口径（单元 = `unit` + `contract`；集成 = `integration` + `data_consistency`；组件/E2E = `component` + `e2e`，用例未动）后为 单元 264 : 集成 213 : 组件/E2E 76 = **3.5 : 2.8 : 1**，目标 6 : 3 : 1，**仍未达标**。等比折算补齐需单元 +192、集成 +15；补用例或改写目标需再决策。
 
-**P10 之后的修复**：P7 的 3 项安全高危（`platform` 参数路径穿越 / 反斜杠未中性化 / 超长类目名抛裸 `OSError`）已修复 —— 新增 `ziduan.safe_filename_segment()` 并在三处落盘点统一使用，`tests/security/` 对应用例由"锁定缺陷"翻转为"断言已修复"，572 → **574 passed**。**C-11 由失败转为通过**（0 High）。详见仓库根目录 [checklist.md](../checklist.md) §8。
+**P10 之后的修复**：P7 的 3 项安全高危（`platform` 参数路径穿越 / 反斜杠未中性化 / 超长类目名抛裸 `OSError`）已修复 —— 新增 `ziduan.safe_filename_segment()` 并在三处落盘点统一使用，`tests/security/` 对应用例由"锁定缺陷"翻转为"断言已修复"，572 → **574 passed**。**C-11 由失败转为通过**（0 High）。详见 [checklist.md](checklist.md) §8。
 
 **交付**：仓库根目录 `checklist.md`（P0–P10 逐条 通过/失败/未验证 + C-1~C-13 实测值 + 剩余风险）。
 
-**P10 之后（2027-01-02）基线回填：Coze 功能下线**（评估详见 [checklist.md](../checklist.md) §8-3）
+**P10 之后（2027-01-02）基线回填：Coze 功能下线**（评估详见 [checklist.md](checklist.md) §8-3）
 
 | 项 | 变更后实测 | 说明 |
 | --- | --- | --- |
@@ -453,7 +460,7 @@ tests/
 | **P9 L5 E2E** | 新增 e2e 目录（默认 `-m "not e2e"` 跳过） | 本地跑通 3 个场景；CI 不因缺浏览器失败 |
 | **P10 收口** | 覆盖率门禁进 CI；更新 AGENTS §7.1 指标为实测值 | CI 绿；C-1~C-12 全部有实测值；产出 checklist.md |
 
-> **P10 已完成（2027-01-02）**：门禁与实测值见 §1.13，逐条结论见仓库根目录 [checklist.md](../checklist.md)。
+> **P10 已完成（2027-01-02）**：门禁与实测值见 §1.13，逐条结论见 [checklist.md](checklist.md)。
 
 **执行纪律**
 1. 每 Phase 结束：贴命令 + 输出，给出「通过 / 失败 / 未验证」三项结论，然后停下等你确认；

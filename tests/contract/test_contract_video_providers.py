@@ -105,14 +105,17 @@ class _FakeResp:
     """最小 requests.Response 替身。"""
 
     def __init__(self, payload=None, status_code: int = 200):
+        """模拟 requests.Response 的 status_code/text，payload 即脱敏视频任务样例。"""
         self._payload = payload
         self.status_code = status_code
         self.text = json.dumps(payload, ensure_ascii=False)
 
     def json(self):
+        """模拟 requests.Response.json()：直接返回预置 dict，保证契约层不落真实 I/O。"""
         return self._payload
 
     def raise_for_status(self):
+        """模拟 4xx/5xx 时抛 HTTPError（status_code < 400 时不抛），供任务失败分支契约使用。"""
         if self.status_code >= 400:
             raise requests.exceptions.HTTPError(f"HTTP {self.status_code}", response=self)
 
@@ -121,10 +124,12 @@ class _FakeStreamResp(_FakeResp):
     """下载用替身：按块返回视频字节。"""
 
     def __init__(self, chunks):
+        """继承基础替身（body 为空 dict），额外持有分块视频字节列表。"""
         super().__init__({})
         self._chunks = chunks
 
     def iter_content(self, size):
+        """模拟 requests.Response.iter_content：断言分块大小必须是 8192，再逐块吐出预置字节。"""
         assert size == 8192, "下载必须按 8192 字节分块写入"
         yield from self._chunks
 
@@ -133,26 +138,31 @@ class _FakeHTTP:
     """按 URL 编排响应的 requests 替身；未编排的 URL 直接判失败。"""
 
     def __init__(self):
+        """初始化请求记录与 URL → 响应路由表，供 route_post / route_get 预编排。"""
         self.posts: list[dict] = []
         self.gets: list[dict] = []
         self._post_routes: dict[str, object] = {}
         self._get_routes: dict[str, object] = {}
 
     def route_post(self, url: str, resp):
+        """登记某 URL 的 POST 响应并按链式返回 self，方便在 fixture 里连续编排智谱/云雾两家 provider。"""
         self._post_routes[url] = resp
         return self
 
     def route_get(self, url: str, resp):
+        """登记某 URL 的 GET 响应并按链式返回 self，供轮询任务与下载分支编排。"""
         self._get_routes[url] = resp
         return self
 
     def post(self, url, **kwargs):
+        """模拟 requests.post：记录调用；未编排的 URL 直接断言失败，防止真的发网络。"""
         self.posts.append({"url": url, "kwargs": kwargs})
         if url not in self._post_routes:
             raise AssertionError(f"未编排的 POST（说明真的发网络了）：{url}")
         return self._post_routes[url]
 
     def get(self, url, **kwargs):
+        """模拟 requests.get：记录调用；未编排的 URL 直接断言失败，防止真的发网络。"""
         self.gets.append({"url": url, "kwargs": kwargs})
         if url not in self._get_routes:
             raise AssertionError(f"未编排的 GET（说明真的发网络了）：{url}")

@@ -1,11 +1,32 @@
-"""L4 契约层：锁死 `image_gen` 三家 provider 的响应契约。
+"""L4 契约层：锁死 `image_gen` 三家 provider 的响应契约与请求形态。
 
-契约范围
---------
+覆盖对象（契约范围）
+------------------
 1. 火山方舟 Ark（OpenAI 兼容 `images/generations`）：`data[0].url` / `data[0].b64_json`。
 2. grsai 提交（`v1/draw/completions`、`v1/draw/nano-banana`）：`code==0` + `data.id`。
 3. grsai 轮询（`v1/draw/result`）：`data.status` / `data.results[0].url` / `data.failure_reason`。
 4. 云雾（`images/generations` 与 `images/edits` 两条分支）：`data[0].url` / `data[0].b64_json`。
+
+测试场景
+--------
+1. 样例结构自检：四份 images 样例 + 两份 grsai 样例跑 schema，并用"把 code 改成非 0"
+   反向验证 schema 真的能失败。
+2. 三条链路逐分支：正常取值、b64 回退、结构漂移（缺 data / 空 data / 无 url-b64）、
+   非 200 限流、业务错误码、缺 task_id、轮询 succeeded / failed / 空 results / 已超时。
+3. 请求侧形态（与响应对偶，故一并锁死）：提交体字段名、参考图走 `urls`、banana 分支
+   多传 `imageSize`、云雾 edits 走 multipart 且字段名 `image[]`。
+
+验证点与预期结果
+--------------
+成功响应必须能取出可下载地址（`url` 优先、`b64_json` 兜底）；结构漂移与业务错误
+一律收敛为 None 或带 provider msg 的 ValueError —— 绝不静默返回脏值、不因下标越界
+崩溃、不打断整批生图的降级链；契约漂移必须被 schema 拦住，样例自检不能是空转。
+
+打桩边界（L4）
+------------
+只锁数据结构解析/序列化契约，**不跨模块串联**（不碰 UI、存档、批量编排）：
+`image_gen` 的模块级配置、`requests.post/get`、`time.sleep` 全部打桩，未编排的
+URL 直接判失败，全程离线。
 
 样例来源（见各文件 `_source`）
 -----------------------------
@@ -13,8 +34,6 @@
   仅保留代码真实读取的 `data[0].url`，其余响应字段未留存。
 - `代码假设`：grsai / 云雾 / Ark 的 b64 形态，**未验证（无真实凭证）**，
   结构完全由 image_gen.py 的读取代码反推。
-
-全程离线：requests 的 post/get 一律打桩，未编排的 URL 直接判失败。
 """
 import json
 from pathlib import Path
@@ -139,12 +158,14 @@ class _FakeResp:
     """最小 requests.Response 替身：post 用 status_code/text，get 用 content。"""
 
     def __init__(self, payload=None, status_code: int = 200, content: bytes = b""):
+        """模拟 requests.Response 的 status_code/text/content 三个字段，payload 即脱敏样例结构。"""
         self._payload = payload
         self.status_code = status_code
         self.text = json.dumps(payload, ensure_ascii=False)
         self.content = content
 
     def json(self):
+        """模拟 requests.Response.json()：直接返回预置 dict，不解析 text，确保契约测试零真实 I/O。"""
         return self._payload
 
 
@@ -152,32 +173,38 @@ class _FakeHTTP:
     """按 URL 编排响应的 requests 替身；未编排的 URL 直接判失败。"""
 
     def __init__(self):
+        """初始化请求记录与 URL → 响应路由表，供 route_post / route_get 预编排。"""
         self.posts: list[dict] = []
         self.gets: list[dict] = []
         self._post_routes: dict[str, object] = {}
         self._get_routes: dict[str, object] = {}
 
     def route_post(self, url: str, resp):
+        """登记某 URL 的 POST 响应并按链式返回 self，方便在 fixture 里连续编排多家 provider。"""
         self._post_routes[url] = resp
         return self
 
     def route_get(self, url: str, resp):
+        """登记某 URL 的 GET 响应并按链式返回 self，供轮询/下载分支编排。"""
         self._get_routes[url] = resp
         return self
 
     def post(self, url, **kwargs):
+        """模拟 requests.post：记录调用；未编排的 URL 直接断言失败，防止真的发网络。"""
         self.posts.append({"url": url, "kwargs": kwargs})
         if url not in self._post_routes:
             raise AssertionError(f"未编排的 POST（说明真的发网络了）：{url}")
         return self._post_routes[url]
 
     def get(self, url, **kwargs):
+        """模拟 requests.get：记录调用；未编排的 URL 直接断言失败，防止真的发网络。"""
         self.gets.append({"url": url, "kwargs": kwargs})
         if url not in self._get_routes:
             raise AssertionError(f"未编排的 GET（说明真的发网络了）：{url}")
         return self._get_routes[url]
 
     def posts_to(self, url: str) -> list[dict]:
+        """按 URL 过滤 POST 记录，供断言某家 provider 被调了几次、请求体结构如何。"""
         return [c for c in self.posts if c["url"] == url]
 
 

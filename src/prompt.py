@@ -1,4 +1,16 @@
-# 商品文案与视觉分析提示词模板：生成阶段二、识图和主图提示词。
+"""
+prompt — 通用（平台无关）提示词模板：阶段二文案生成与实拍图识图分析
+
+设计约束：
+1. 本模块只负责拼字符串，不发任何请求；调用方（listing / ui.stageN）把返回值交给
+   llm.call_llm_json / call_llm_vision_json 执行；
+2. SYSTEM_PROMPT 与 VISION_SYSTEM_PROMPT 是角色设定，输出格式约束写在各自的
+   user prompt 里，二者要成对维护 —— 缺一方模型就容易输出解释性文字；
+3. 阶段二输出 schema 刻意做成平台无关的通用字段（title_core / selling_points /
+   description / keywords_* 等），平台差异全部下沉到 prompt_pdd 再改写，
+   这样新增平台不用动本模块；
+4. 提示词正文属于业务配置，措辞改动会直接影响线上文案质量，禁止随手调整。
+"""
 SYSTEM_PROMPT = """你是一位资深跨境电商运营专家，熟悉国内外主流电商平台的选品、定价、文案和 SEO 策略。
 你擅长根据产品的基础信息，提炼核心卖点、撰写高转化文案、规划详情页结构，并输出精准的搜索关键词。
 所有输出必须严格遵守用户指定的 JSON 格式，不输出任何多余文字。"""
@@ -11,7 +23,16 @@ VISION_SYSTEM_PROMPT = """你是一位专业的商品图像分析师，擅长从
 def build_image_analysis_prompt() -> str:
     """
     识图提示词：分析所有上传图片，输出结构化商品印象。
-    每张图可能是同款不同角度，也可能是不同颜色款式。
+
+    每张图可能是同款不同角度，也可能是不同颜色款式，因此要求"综合所有图片给出
+    整体判断"，并明确"看不出的不要猜测" —— 材质等字段一旦被编造，会一路污染到
+    阶段二文案和生图提示词。
+
+    Returns:
+        str: 识图 user prompt（要求严格 JSON 输出，字段见内嵌 schema）。
+
+    Raises:
+        无。
     """
     return """请仔细分析以下所有商品实拍图，输出结构化的商品信息。
 
@@ -39,6 +60,17 @@ def build_stage2_prompt(s1: dict, impression: dict | None = None) -> str:
     """
     根据 stage1 基础字段构建阶段二生成提示词。
     impression: 识图结果（image_impression），有则追加为视觉上下文。
+
+    Args:
+        s1: 阶段一基础信息 dict（category / name_zh / material / size_* /
+            weight_g / sku_rows 等）。
+        impression: 识图结果 dict，可为 None；其中 list 型字段会拼成顿号分隔串。
+
+    Returns:
+        str: 阶段二 user prompt，内含基础信息块、视觉印象块和 JSON schema。
+
+    Raises:
+        无。
     """
 
     # ── 基础信息块 ──
@@ -66,6 +98,7 @@ def build_stage2_prompt(s1: dict, impression: dict | None = None) -> str:
     # 尺寸
     size_parts = [s1.get("size_l",""), s1.get("size_w",""), s1.get("size_h","")]
     if any(size_parts):
+        # 缺项用 '?' 占位：避免拼出 "20××30 cm" 这类残句误导模型
         lines.append(f"- 尺寸（长×宽×高 cm）：{'×'.join(p or '?' for p in size_parts)}")
 
     if s1.get("weight_g"):

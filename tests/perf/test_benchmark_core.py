@@ -185,6 +185,7 @@ def test_基准_export_product与load_product往返50行(perf_baseline, perf_mea
     product["stage1"]["sku_rows"] = _sku_rows(50)
 
     def _roundtrip():
+        """跑一次「序列化 → 反序列化」完整往返，作为被计时的操作本身（真实落盘路径，不造假）。"""
         return load_product(export_product(product))
 
     result = perf_measure(_roundtrip, repeat=7)

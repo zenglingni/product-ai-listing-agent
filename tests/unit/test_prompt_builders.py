@@ -1,6 +1,22 @@
-"""提示词构建与解析的特征测试（T1-1）。
+"""L1 单元层：提示词构建与输出的特征测试（T1-1 / P2）。
 
-只断言"输出里必然出现/必然不出现什么"，不比对全文，避免提示词微调即红。
+覆盖对象：`prompt.build_stage2_prompt` / `prompt.build_image_analysis_prompt`、
+`prompt_pdd` 的 `build_zhutu_prompts_llm` / `build_xiangxitu_prompts` /
+`build_pdd_prompt` / `build_pdd_form_prompt` / `PDD_ATTR_OPTIONS`，以及
+`prompt_video.build_video_script_prompt` / `parse_two_scripts`。
+
+测试场景：1) stage2 文案提示词：字段齐全、无识图结果、有识图结果、识图结果全空、
+完全无基础信息四种输入；2) 带海报文案与不带海报文案；3) 详情图/主图在卖点、
+场景、尺寸、材质等字段缺失时的兜底；4) 平台表单提示词：select 可选值渲染、
+upload/sku_axis 跳过、无 sections、字段缺 type、拼多多参考文案截断；
+5) 视频脚本提示词与两段脚本解析（有分隔符 / 无分隔符 / 空串）。
+
+验证点与预期结果：只断言"输出里必然出现 / 必然不出现什么"，不比对全文，避免
+提示词微调即红；关键预期是——缺字段必须给出可读兜底词而不是渲染空行，详情图恒
+12 条，描述与参考文案截断到 300 字，无 separation 的脚本按下标中点硬切且不抛异常。
+
+打桩边界（L1）：全部为纯字符串拼接，**不调用任何 LLM、不发网络请求、不落盘**；
+`_p()` 只是构造内存态 product，不写存档。
 """
 from prompt import build_image_analysis_prompt, build_stage2_prompt
 from prompt_pdd import (
@@ -15,6 +31,7 @@ from ziduan import empty_product
 
 
 def _p():
+    """构造一份 stage1/stage2 字段齐全的内存态产品字典，作为提示词渲染的输入；纯内存、不落盘、不调 LLM。"""
     p = empty_product()
     p["stage1"].update({
         "category": "女包", "name_zh": "通勤手提包", "name_en": "Tote", "brand": "无",
@@ -36,6 +53,7 @@ def _p():
 # ── stage2 文案提示词 ─────────────────────────────────────────
 
 def test_stage2提示词包含基础信息与输出schema():
+    """stage1 字段齐全（含两个颜色与两个价格） → 渲染 stage2 文案提示词 → 名称/颜色串/最低价与输出 schema 的 4 个键全部命中。"""
     text = build_stage2_prompt(_p()["stage1"])
     assert "通勤手提包" in text
     assert "黑色、白色" in text
@@ -45,10 +63,12 @@ def test_stage2提示词包含基础信息与输出schema():
 
 
 def test_stage2提示词无识图结果时不出现视觉印象块():
+    """不传 impression（用户还没上传实拍图） → 提示词不拼视觉印象块 → 输出中不含"商品视觉印象"，避免用空块拉低模型输出质量。"""
     assert "商品视觉印象" not in build_stage2_prompt(_p()["stage1"])
 
 
 def test_stage2提示词有识图结果时追加视觉印象():
+    """传了材质/风格/质感三项识图结果 → 追加视觉印象块 → 出现块标题且风格标签以"、"连接注入。"""
     imp = {"material_guess": "PU皮革", "style_tags": ["简约", "通勤"], "texture_detail": "哑光"}
     text = build_stage2_prompt(_p()["stage1"], imp)
     assert "商品视觉印象" in text
@@ -57,10 +77,12 @@ def test_stage2提示词有识图结果时追加视觉印象():
 
 
 def test_stage2提示词在无任何基础信息时给出占位():
+    """stage1 是空 dict（用户刚进页面） → 基础信息块用占位兜底 → 输出含"（无基础信息）"，不得渲染空条目。"""
     assert "（无基础信息）" in build_stage2_prompt({})
 
 
 def test_识图提示词包含现有schema键():
+    """不带任何入参生成识图提示词 → 输出必须描述既有 schema → 4 个被下游读取的键名全部出现（改键即破坏识图解析）。"""
     text = build_image_analysis_prompt()
     for key in ("colors_detected", "material_guess", "hardware_detail", "structure_detail"):
         assert key in text
@@ -69,6 +91,7 @@ def test_识图提示词包含现有schema键():
 # ── 主图 / 详情图提示词 ───────────────────────────────────────
 
 def test_主图提示词包含五行要求与JSON数组格式():
+    """stage1/stage2 有值、无海报文案 → 生成主图提示词 → 含产品名、"第"序号列举（≥4 处）与"JSON数组"输出格式要求。"""
     text = build_zhutu_prompts_llm(_p()["stage1"], _p()["stage2"], {})
     assert "通勤手提包" in text
     assert text.count("第") >= 4
@@ -76,11 +99,13 @@ def test_主图提示词包含五行要求与JSON数组格式():
 
 
 def test_主图提示词带海报文案时注入该文案():
+    """显式传入海报文案 wenan="HOT SALE" → 文案原样注入提示词 → 输出中出现该串（用户指定文案优先于模型自动选词）。"""
     text = build_zhutu_prompts_llm(_p()["stage1"], _p()["stage2"], {}, wenan="HOT SALE")
     assert "HOT SALE" in text
 
 
 def test_详情图提示词固定返回12条且均非空():
+    """stage1/stage2 有值、无识图结果 → 生成详情图提示词 → 恒为 12 条非空字符串（条数对应 12 张详情图槽位，下游按下标取用）。"""
     prompts = build_xiangxitu_prompts(_p()["stage1"], _p()["stage2"], {})
     assert isinstance(prompts, list)
     assert len(prompts) == 12
@@ -88,6 +113,7 @@ def test_详情图提示词固定返回12条且均非空():
 
 
 def test_详情图提示词在缺字段时使用兜底词():
+    """stage1 只剩空 SKU 列表、stage2 与识图结果全空 → 仍必须产出 12 条 → 合并文本含兜底词"产品"，条数不缩水。"""
     prompts = build_xiangxitu_prompts({"sku_rows": []}, {}, {})
     assert len(prompts) == 12
     joined = "".join(prompts)
@@ -97,6 +123,7 @@ def test_详情图提示词在缺字段时使用兜底词():
 # ── 平台表单填写提示词 ────────────────────────────────────────
 
 def _field_map():
+    """提供一份识图得到的平台表单字段定义（含 text/select/upload/sku_axis 四种类型），用于渲染表单填写提示词。"""
     return {
         "category": "箱包皮具/女包/男包 > 女包 > 手提包",
         "sections": [
@@ -114,16 +141,19 @@ def _field_map():
 
 
 def test_表单提示词包含类目与商品信息():
+    """字段定义含两级类目全路径（sections：文本/下拉/上传 + SKU 轴） → 渲染平台表单填写提示词 → 类目全路径与商品中文名都出现。"""
     text = build_pdd_form_prompt(_p()["stage1"], _p()["stage2"], {}, _field_map())
     assert "箱包皮具/女包/男包 > 女包 > 手提包" in text
     assert "通勤手提包" in text
 
 
 def test_表单提示词列出select可选值():
+    """字段定义里有一个 select 字段（选项 ["无品牌", "其他"]） → 渲染字段说明行 → 选项以 "|" 连接注入，约束模型只能从枚举值里选。"""
     assert "无品牌|其他" in build_pdd_form_prompt(_p()["stage1"], _p()["stage2"], {}, _field_map())
 
 
 def test_表单提示词跳过upload与sku_axis字段():
+    """字段定义含 upload（主图）与 sku_axis（颜色）两种非文本字段 → 渲染提示词 → 二者整项跳过（图片与规格由系统生成），只保留文本类字段的空值占位。"""
     text = build_pdd_form_prompt(_p()["stage1"], _p()["stage2"], {}, _field_map())
     assert "主图" not in text
     assert '"商品标题": ""' in text
@@ -133,6 +163,7 @@ def test_表单提示词跳过upload与sku_axis字段():
 # ── 视频脚本 ──────────────────────────────────────────────────
 
 def test_视频脚本提示词包含产品名与卖点列表():
+    """stage1 有名称、stage2 有 3 条卖点 → 渲染视频脚本提示词 → 含产品名、编号排版的卖点与"两段"输出要求。"""
     text = build_video_script_prompt(_p()["stage1"], _p()["stage2"])
     assert "通勤手提包" in text
     assert "1. 卖点1" in text
@@ -140,6 +171,7 @@ def test_视频脚本提示词包含产品名与卖点列表():
 
 
 def test_脚本解析按分隔符切分():
+    """模型按约定输出 "=== 视频1 ===" / "=== 视频2 ===" 两段 → 按分隔符切分 → 两段内容各自去空白后返回，顺序不颠倒。"""
     raw = "=== 视频1 ===\n外观描述\n=== 视频2 ===\n场景描述"
     s1, s2 = parse_two_scripts(raw)
     assert s1 == "外观描述"
@@ -154,6 +186,7 @@ def test_脚本解析无分隔符时对半切():
 
 
 def test_脚本解析空串返回两个空串():
+    """模型返回空串（拒答或请求失败） → 解析走空值分支 → 返回两个空串的二元组，不抛异常。"""
     assert parse_two_scripts("") == ("", "")
 
 

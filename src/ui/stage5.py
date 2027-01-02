@@ -16,6 +16,7 @@ from prompt_video import (VIDEO_SCRIPT_SYSTEM_PROMPT, build_video_script_prompt,
 
 
 def render_stage5():
+    """阶段五入口：渲染普通带货视频面板（精品/Coze 入口已随功能下线删除）。"""
     s1 = st.session_state.product["stage1"]
     s2 = st.session_state.product["stage2"]
     s5 = st.session_state.product["stage5"]
@@ -24,6 +25,12 @@ def render_stage5():
 
 
 def _render_normal_video(s1, s2, s5):
+    """普通带货视频面板：选参考图 → 生成两段口播 → 提交/轮询任务 → 拼接下载。
+
+    只从 s1["sku_rows"] 里收集已上传的实拍图或合成图作为参考图，不读磁盘其它目录；
+    生成结果与状态一律写回 s5（selected_images / script1 / task_id1 / video_status），
+    保持 session_state 为唯一状态载体。
+    """
 
     # ── 选图 ──
     st.subheader("选择参考图")

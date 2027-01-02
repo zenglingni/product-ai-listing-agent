@@ -39,10 +39,12 @@ def llm_env(monkeypatch, fake_http, sleep_calls):
 
 
 def _chat_ok(content: str = "识图结果"):
+    """造一个正常 chat/completions 响应（模型返回 content 文本）。"""
     return FakeResp({"choices": [{"message": {"content": content}}]})
 
 
 def _vision_content(call: dict) -> list:
+    """从一次识图请求记录里取出 user 消息的 content 块列表（用于核对图片 URL/MIME）。"""
     return call["kwargs"]["json"]["messages"][1]["content"]
 
 

@@ -1,6 +1,21 @@
-"""配置校验测试（T0-4）。
+"""L1 单元层：`config` 的缺失检测、报告渲染与"参数外置"读取机制（T0-4 / C-1 / C-2 / C-5）。
 
-约束：只判断"是否配置"，不验证密钥有效性、不发网络请求。
+覆盖对象：`config.missing_config`、`config.format_missing_report`、`config._env_int`，
+以及 `IMAGE_CONCURRENCY` / `VIDEO_POLL_INTERVAL` / `VIDEO_POLL_TIMEOUT` /
+`INDEX_CACHE_MAX` 四个可外置参数，并顺带锁住 `video_gen` 模块级打桩点仍可用。
+
+测试场景：环境变量全空 → 全配齐 → 只配一部分 → 配成空白串；`_env_int` 收到
+非数字 / 纯空白 / "0" / 负数 / 合法值 / 未设置（"__PROBE__" 探针）；组件层把
+`POLL_INTERVAL` 打桩为 0 以关掉真实 sleep。
+
+验证点与预期结果：缺失以**功能组**为粒度报告且每条都带 `missing`/`purpose`；
+空白值等同未配置，不依赖该键的功能组不得出现；报告文本含键名与功能说明，
+无缺失时为空串；`_env_int` 对任何脏值一律回落默认值、永不抛异常（这些常量在
+import 时求值，脏环境变量崩溃会导致整个应用起不来，与 config 非阻断的设计边界
+一致）；参数默认值与硬编码时代逐字一致（3 / 5 / 120 / 512）。
+
+打桩边界（L1）：只 monkeypatch 环境变量与模块属性，不发网络请求、不读写存档；
+只判断"是否配置"，不验证密钥有效性。
 """
 import pytest
 
@@ -26,10 +41,12 @@ def clean_env(monkeypatch):
 
 
 def _features(missing):
+    """从 `missing_config()` 的返回项里只抽出 feature 字段，便于按功能组名做顺序与集合断言。"""
     return [m["feature"] for m in missing]
 
 
 def test_全部缺失时每个功能组都被报告(clean_env):
+    """六个键全部清空（模拟 .env 未配置） → 缺失清单按功能组逐条给出 → 功能组顺序等于 `FEATURES` 键序，且每条都带 missing/purpose。"""
     missing = config.missing_config()
     assert _features(missing) == list(config.FEATURES)
     for item in missing:
@@ -38,12 +55,14 @@ def test_全部缺失时每个功能组都被报告(clean_env):
 
 
 def test_全部配置齐全时无缺失提示(clean_env):
+    """六个键都填了非空值 → 不产生任何缺失提示 → `missing_config()` 返回空列表。"""
     for k in ALL_KEYS:
         clean_env.setenv(k, "x" * 8)
     assert config.missing_config() == []
 
 
 def test_只报告确实缺失的功能组(clean_env):
+    """只配 YUNWU/中转/智谱、独留图片生成的键为空 → 只报告该功能组 → 特征清单恰为 ["图片生成"]，就绪的功能组不得混入。"""
     # 配齐 YUNWU + 中转 + 智谱视频，仅留 图片生成 的键为空
     for k in ["YUNWU_API_KEY", "PT_IMAGE_RELAY_URL", "ZHIPU_API_KEY"]:
         clean_env.setenv(k, "x" * 8)
@@ -52,6 +71,7 @@ def test_只报告确实缺失的功能组(clean_env):
 
 @pytest.mark.parametrize("blank", ["", "   ", "\t\n"])
 def test_空白值视为未配置(clean_env, blank):
+    """YUNWU_API_KEY 被设成空串/纯空格/制表换行（参数化取这三种"看起来有值"的形态） → 空白等同于未配置 → 依赖该键的功能组被报缺失，不依赖的功能组完全不出现。"""
     for k in ALL_KEYS:
         clean_env.setenv(k, "x" * 8)
     clean_env.setenv("YUNWU_API_KEY", blank)
@@ -65,6 +85,7 @@ def test_空白值视为未配置(clean_env, blank):
 
 
 def test_报告文本包含键名与功能说明(clean_env):
+    """全部缺失 → `format_missing_report` 渲染给用户看的报告文本 → 文本同时含具体键名与每个功能组的 purpose（用户才知道该去申请哪个 key）。"""
     text = config.format_missing_report(config.missing_config())
     assert "YUNWU_API_KEY" in text
     assert "AI 文案与识图" in text
@@ -73,6 +94,7 @@ def test_报告文本包含键名与功能说明(clean_env):
 
 
 def test_无缺失时报告为空串(clean_env):
+    """六个键全部配齐 → 渲染"空缺失清单" → 返回空串（UI 据此不显示配置警告，而不是显示一个空标题）。"""
     for k in ALL_KEYS:
         clean_env.setenv(k, "x" * 8)
     assert config.format_missing_report(config.missing_config()) == ""

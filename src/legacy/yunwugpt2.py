@@ -1,4 +1,15 @@
-﻿# 云雾视频生成界面：调用 yunwu.ai 的视频接口并展示任务进度。
+﻿"""
+legacy/yunwugpt2.py — yunwu.ai 最小生图/改图调用脚本（已弃用，仅作历史参考）
+
+已弃用：2027-01-02 B-1 归档（决策见 docs/AGENTS.md §9.1）。主链路生图已改走火山方舟
+Ark（src/image_gen.py），本脚本与主应用无任何引用关系，也不会被任何模块 import。
+
+注意：
+1. 本文件是 Streamlit 顶层脚本（import 即执行），不要在任何模块里 import 它；
+2. 原首行注释写的是"云雾视频生成界面"，与实际内容（/images/edits、/images/generations
+   两个生图接口）不符，此处按实际接口更正，不改动脚本逻辑；
+3. 本文件不参与 ruff / 覆盖率门禁（见 docs/test-plan.md §1.2），不在此新增代码。
+"""
 import streamlit as st
 import os
 import requests
@@ -46,4 +57,3 @@ if st.button("生成"):
                     st.image(base64.b64decode(b64))
             else:
                 st.error(str(data))
-# 云雾视频生成界面：调用 yunwu.ai 的视频接口并展示任务进度。

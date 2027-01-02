@@ -96,6 +96,7 @@ def field_map() -> dict:
 
 
 def _stage2_payload() -> dict:
+    """造一份阶段二 LLM 输出的标准文案结构，作为断言比对基准。"""
     return {
         "title_core": "黑色PU手提包 通勤大容量",
         "selling_points": ["哑光PU皮面耐脏", "双层主仓好收纳", "可调节肩带",
@@ -115,6 +116,7 @@ def _stage2_payload() -> dict:
 
 
 def _form_payload() -> dict:
+    """造一份阶段三 PDD 表单 1:1 填写结果（键与 field_map 可填字段一致）。"""
     return {
         "标题": "通勤大容量黑色PU手提包女2027新款",
         "材质": "PU",
@@ -124,6 +126,7 @@ def _form_payload() -> dict:
 
 
 def _vision_content_of(call: dict) -> list:
+    """从一次识图请求记录里取出 user 消息的 content 块列表（用于核对图片 URL）。"""
     return call["kwargs"]["json"]["messages"][1]["content"]
 
 
@@ -279,6 +282,7 @@ def test_识图到表单的全链路一次跑通(llm_env, stage1, field_map):
     seen_prompts: list[str] = []
 
     def router(kwargs):
+        """假 `requests.post`：按提示词特征（识图/表单/文案）分发不同 payload，供三阶段共用一个端点。"""
         content = kwargs["json"]["messages"][1]["content"]
         text = content if isinstance(content, str) else content[0]["text"]
         seen_prompts.append(text)

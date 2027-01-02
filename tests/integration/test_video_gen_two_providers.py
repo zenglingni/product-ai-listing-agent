@@ -23,10 +23,12 @@ CDN_VIDEO = "https://cdn.fake/v.mp4"
 
 
 def _zhipu_submit_ok(task_id: str = "zp-task-1"):
+    """造一个智谱提交成功响应（`id` + PROCESSING 状态）。"""
     return FakeResp({"id": task_id, "task_status": "PROCESSING"})
 
 
 def _yunwu_submit_ok(task_id: str = "yw-task-1"):
+    """造一个云雾提交成功响应（`id` + pending 状态）。"""
     return FakeResp({"id": task_id, "status": "pending"})
 
 

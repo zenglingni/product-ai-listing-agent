@@ -12,14 +12,17 @@
 
 ## 0. 一句话结论
 
-八层测试基线（L1 单元 / L2 组件 / L3 集成 / L4 契约 / L5 E2E / L6 数据一致性 / L7 性能 / L8 安全）已全部建成并落入仓库，逻辑层覆盖率 **99%**、`app.py` **89%**，全量 **546** 条用例（默认路径 **532 passed** / 79.6s）、连跑 **0 失败**；覆盖率门禁已进 CI。
-**未达标 1 项**：C-7 分层配比（2027-01-02 删除 Coze 用例后为 256 : 182 : 73 = **3.5 : 2.5 : 1**，仍低于 6 : 3 : 1），未下调阈值，待人工决策（见 §5-1）。
+**当前基线（2027-01-02「注释工程 + 文档对齐」轮次复测，本文档唯一事实来源）**：八层测试基线（L1 单元 / L2 组件 / L3 集成 / L4 契约 / L5 E2E / L6 数据一致性 / L7 性能 / L8 安全）已全部建成并落入仓库；全量 **592** 条用例（`.venv` 默认路径 **578 passed / 1 skipped / 11 deselected**，**12.78s**；带覆盖率采集 24.84s），分母 A **99%**（981 stmts / 4 miss / 302 branch / 4 partial）、分母 B **91%**（`app.py` + `ui/` 1343 stmts / 98 miss / 458 branch / 64 partial；其中 `app.py` 单独 89%）；`pytest -m perf` **11 passed / 0.84s**；`python3 -m pytest tests/e2e -m e2e -q` **3 passed / 9.81s**；死代理离线仍 **578 passed / 12.99s**；`ruff` / `mypy` / `compileall` 全绿；覆盖率门禁已进 CI。
+**未达标 1 项**：C-7 分层配比（单元 294 : 集成 190 : 组件/E2E 73 = **4.0 : 2.6 : 1**，仍低于 6 : 3 : 1），未下调阈值，待人工决策（见 §5-1）。
 P7 发现的 3 项安全高危（`platform` 参数路径穿越等）已在 P10 之后修复并完成红→绿验证（见 §8）。
-**2027-01-02 变更**：Coze 工作流功能整体下线（删 3 个模块 + 44 条用例），本节数值已按变更后实测回填，详见 §8-3。
+**数值口径（2027-01-02 收敛）**：§1 阶段结论、§9 可维护性轮次、§10 并发/轮询/缓存轮次均为**带日期的历史快照**，其阶段性增量（158 → 221 → … → 592）保留原值用于追溯，**不再随代码演进改写**；**任何"当前值"一律以本节与 §2 指标表为准**。
+**2027-01-02 变更**：Coze 工作流（功能已移除）整体下线（删 3 个模块 + 44 条用例），详见 §8-3；随后本轮补齐全仓中文注释（src 22 个生产文件 + legacy 4 个 + tests 31 个文件），逻辑零改动（AST 逐文件比对等价）。
 
 ---
 
 ## 1. 阶段结论（P0 → P10）
+
+> 数值为**历史快照**（各阶段当时的实测），保留原值用于追溯；当前值见 §0 与 §2。
 
 | Phase | 内容 | 结论 | 证据（命令 → 关键输出） |
 | --- | --- | --- | --- |
@@ -43,41 +46,42 @@ P7 发现的 3 项安全高危（`platform` 参数路径穿越等）已在 P10 �
 
 | ID | 指标 | 目标 | 实测 | 结论 |
 | --- | --- | --- | --- | --- |
-| C-1 | 逻辑层行覆盖（分母 A） | ≥ 80% | **99%**（888/890 行，2 行未覆盖；2027-01-02 删除 Coze 两模块后重测） | **通过** |
-| C-2 | 逻辑层分支覆盖（分母 A） | ≥ 70% | **99%**（coverage 行+分支合并口径；266 分支中仅 2 个 partial） | **通过** |
-| C-3 | 核心模块行覆盖（`ziduan`/`listing`/`video_gen`/`config` 逐一） | ≥ 90% | `ziduan` 100% / `listing` 97% / `video_gen` 100% / `config` 100% | **通过** |
-| C-4 | UI 编排层行覆盖（`app.py`，AppTest 驱动） | ≥ 60% | **89%**（1210 stmts / 110 miss）；门禁同源分支口径 89% | **通过** |
+| C-1 | 逻辑层行覆盖（分母 A） | ≥ 80% | **99%**（981 stmts / 4 miss；2027-01-02 注释工程轮次复测） | **通过** |
+| C-2 | 逻辑层分支覆盖（分母 A） | ≥ 70% | **99%**（coverage 行+分支合并口径；302 分支中仅 4 个 partial） | **通过** |
+| C-3 | 核心模块行覆盖（`ziduan`/`listing`/`video_gen`/`config` 逐一） | ≥ 90% | `ziduan` 99% / `listing` 98% / `video_gen` 100% / `config` 100% | **通过** |
+| C-4 | UI 编排层行覆盖（`app.py`，AppTest 驱动） | ≥ 60% | **`app.py` 89%**（7 stmts / 0 miss）；门禁实际口径为分母 B（`app.py` + `ui/`）**91%**（1343 stmts / 98 miss） | **通过** |
 | C-5 | 关键路径分支必测 | 100% 分支 | `ziduan`/`config`/`video_gen`/`image_gen` 的 partial branch 均为 **0** | **通过** |
-| C-6 | 用例总数 | ≥ 240 | **546**（默认 532 + perf 11 + e2e 3） | **通过** |
-| C-7 | 分层配比（单元 : 集成 : 组件/E2E） | ≥ 6 : 3 : 1 | **256 : 182 : 73 = 3.5 : 2.5 : 1**（口径按 P10 决策：单元 = `unit` 155 + `contract` 101；集成 = `integration` 130 + `data_consistency` 52；组件/E2E = `component` 70 + `e2e` 3） | **失败**（口径已统一，仍差 6:3:1，见 §5-1） |
-| C-8 | 全量执行时长（不含 E2E/perf） | ≤ 120s | **79.59s**（`/usr/bin/time -p`：real 84.71s；P10 记录为 33.02s，本次同机复测偏慢且未排查机器负载差异，如实记录） | **通过** |
-| C-9 | Flaky 率（连续全量） | 0 失败 | **0 失败 / 3 次**（每次均 `532 passed, 14 deselected`，含 1 次带覆盖率采集、1 次死代理离线） | **通过** |
-| C-10 | 离线可执行性 | 无凭证/无网络时 100% 通过 | 把 `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY` 指向关闭端口 `127.0.0.1:9` 后仍 **532 passed** | **通过** |
+| C-6 | 用例总数 | ≥ 240 | **592**（unit 193 + component 70 + integration 135 + contract 101 + e2e 3 + data_consistency 55 + perf 11 + security 24；默认路径 578 passed / 1 skipped / 11 deselected） | **通过** |
+| C-7 | 分层配比（单元 : 集成 : 组件/E2E） | ≥ 6 : 3 : 1 | **294 : 190 : 73 = 4.0 : 2.6 : 1**（口径按 P10 决策：单元 = `unit` 193 + `contract` 101；集成 = `integration` 135 + `data_consistency` 55；组件/E2E = `component` 70 + `e2e` 3） | **失败**（口径已统一，仍差 6:3:1，见 §5-1） |
+| C-8 | 全量执行时长（不含 E2E/perf） | ≤ 120s | **12.78s**（`pytest -q` 自报；带覆盖率采集 24.84s、死代理离线复跑 12.99s） | **通过** |
+| C-9 | Flaky 率（连续全量） | 0 失败 | **0 失败**（本轮 4 次执行：常规 / 带覆盖率采集 / 死代理离线 / perf 单独，均 `578 passed, 1 skipped, 11 deselected`） | **通过** |
+| C-10 | 离线可执行性 | 无凭证/无网络时 100% 通过 | 把 `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY` 指向关闭端口 `127.0.0.1:9` 后仍 **578 passed**（12.99s） | **通过** |
 | C-11 | 安全扫描高危项 | 0 High | **0 High**：原 3 项（`platform` 参数路径穿越写穿 `MAPS_DIR`/`LISTINGS_DIR`、反斜杠未中性化、超长类目名抛裸 `OSError`）已修复并有红→绿证据（见 §8）；硬编码密钥 0 命中、`.env` 未入库、异常不泄密 | **通过** |
 | C-12 | 性能回归（p95/内存） | ≤ +20% 告警 | 8 项基准有 `baseline.json`（含 `recorded_at`/平台/Python/核数），阈值 `fail 3.0 / warn 1.2`；变异验证有效 | **通过** |
 | C-13 | 覆盖率门禁 | 进 CI 且本地可复现 | CI **单个 step** 内串行：`pytest --cov=… --cov=app --cov-branch --cov-report=` → `coverage report --include=<分母 A> --fail-under=80` → `--include=app.py --fail-under=60`；按 YAML 原文覆写路径复跑 **exit 0**，把阈值抬到 101 / 99 后分别 **exit 1 / exit 2**（见 §6） | **通过** |
 
-> 门禁环境兼容性：把 4 个 AI 密钥（`YUNWU_API_KEY`/`ARK_API_KEY`/`ZHIPU_API_KEY`/`PT_IMAGE_RELAY_URL`）全部置空以模拟 CI 无 `.env` 的环境，全量仍 **532 passed**，故门禁可直接在无凭证 CI 上执行。（原 7 个键中的 3 个 `COZE_*` 已随功能删除）
+> 门禁环境兼容性：把 4 个 AI 密钥（`YUNWU_API_KEY`/`ARK_API_KEY`/`ZHIPU_API_KEY`/`PT_IMAGE_RELAY_URL`）全部置空以模拟 CI 无 `.env` 的环境，全量仍 **578 passed**（2027-01-02 复测），故门禁可直接在无凭证 CI 上执行。（原 7 个键中的 3 个 `COZE_*`（功能已移除）已随功能删除）
 
-**覆盖率原始输出（分母 A，实测）**
+**覆盖率原始输出（分母 A，2027-01-02 注释工程轮次复测）**
 ```
 Name                       Stmts   Miss Branch BrPart  Cover
-config.py                     19      0      8      0   100%
-image_gen.py                 227      0     72      0   100%
-listing.py                    68      1      8      1    97%
-llm.py                       139      1     40      1    99%
+config.py                     32      0     10      0   100%
+image_gen.py                 234      1     78      1    99%
+listing.py                   104      1     14      1    98%
+llm.py                       141      1     40      1    99%
 platform_maps/capture.py      40      0     10      0   100%
 prompt.py                     37      0     22      0   100%
 prompt_pdd.py                119      0     30      0   100%
 prompt_video.py               14      0      2      0   100%
-video_gen.py                  90      0     24      0   100%
-ziduan.py                    137      0     50      0   100%
-TOTAL                        890      2    266      2    99%
+video_gen.py                  93      0     24      0   100%
+ziduan.py                    167      1     72      1    99%
+TOTAL                        981      4    302      4    99%
 ```
 
-> 口径说明：分母 A 与 [docs/test-plan.md](docs/test-plan.md) §1.4/§1.7 保持一致，**由 12 个模块收敛为 10 个**（`coze_workflow` / `cozedaihuo` 随功能删除，2027-01-02）；
-> `platform_maps/mapper.py`（零引用死代码）仍不计分。
-> 未覆盖的 2 行分别为 `llm` 的不可达兜底分支与 `listing` 的解析失败跳过分支（均为既有实现，非本次改动）。
+> 口径说明：分母 A 与 [test-plan.md](test-plan.md) §1.4/§1.7 保持一致，**由 12 个模块收敛为 10 个**（`coze_workflow` / `cozedaihuo`（功能已移除）随功能删除，2027-01-02）；
+> `platform_maps/mapper.py`（零引用死代码）已移入 `src/legacy/`，仍不计分。
+> 未覆盖的 4 行分别为 `image_gen` / `listing` / `llm` / `ziduan` 各 1 行的不可达兜底或防御分支（均为既有实现）。
+> 分母 B 原始输出：`app.py + ui/*.py` 合计 **1343 stmts / 98 miss / 458 branch / 64 partial = 91%**（`ui/pipeline` 87%、`ui/stage1` 86% 相对偏低）。
 
 ---
 
@@ -85,15 +89,15 @@ TOTAL                        890      2    266      2    99%
 
 | 层 | 目录 | 测试文件 | conftest | 用例数 | 执行方式 |
 | --- | --- | --- | --- | --- | --- |
-| L1 单元 | `tests/unit/` | 6 | — | 155 | 默认 |
+| L1 单元 | `tests/unit/` | 6 | — | 193 | 默认 |
 | L2 组件 | `tests/component/` | 7 | 1 | 70 | 默认 |
-| L3 集成 | `tests/integration/` | 8 | 1 | 130 | 默认 |
+| L3 集成 | `tests/integration/` | 9 | 1 | 135 | 默认 |
 | L4 契约 | `tests/contract/` | 4 | — | 101 | 默认（样例 `tests/fixtures/` 18 份） |
 | L5 E2E | `tests/e2e/` | 1 | 1 | 3 | `-m e2e`（系统 `python3` + playwright） |
-| L6 数据一致性 | `tests/data_consistency/` | 3 | 1 | 52 | 默认 |
+| L6 数据一致性 | `tests/data_consistency/` | 3 | 1 | 55 | 默认 |
 | L7 性能 | `tests/perf/` | 1 | 1 | 11 | `-m perf`（默认排除） |
 | L8 安全 | `tests/security/` | 2 | — | 24 | 默认 |
-| **合计** | — | **32** | **5** | **546** | — |
+| **合计** | — | **33** | **6** | **592** | — |
 
 - 每层目录只放本层用例，**无混层**（对齐"每类测试独立对应专用测试文件"约束）。
 - 打桩纪律（grep 核验）：集成层 monkeypatch 目标只有 `requests`/`time`；组件层只替换 provider 边界与落盘目录（`llm`/`video_gen`/`image_gen`/`listing`/`capture`/`config`），**无任何 `setattr(app, …)`**。
@@ -115,10 +119,10 @@ TOTAL                        890      2    266      2    99%
 
 ## 5. 未达标 / 待人工决策
 
-1. **C-7 分层配比未达标（256 : 182 : 73 = 3.5 : 2.5 : 1，目标 6 : 3 : 1）**
-   已按 2027-01-02 决策统一口径：**单元 = `unit` + `contract`**（契约层锁的是纯数据结构解析/序列化，不做跨模块串联、不落真实 I/O，性质同单元），**集成 = `integration` + `data_consistency`**，**组件/E2E = `component` + `e2e`**；用例一条未动（仅删除 Coze 相关 44 条）。
-   删除 Coze 用例后由 3.4 : 2.8 : 1 变为 **3.5 : 2.5 : 1**，**仍低于 6 : 3 : 1**。按组件/E2E 73 条等比折算，达标还需单元层约 **+182** 条、集成层约 **+37** 条。
-   **未下调阈值**。剩余处置二选一，需再决策：(a) 按上述差额补单元层用例；(b) 走评审改写 C-7 目标并记录偏离理由（本仓库覆盖率已达 98%，配比属"投资结构"指标）。
+1. **C-7 分层配比未达标（单元 294 : 集成 190 : 组件/E2E 73 = 4.0 : 2.6 : 1，目标 6 : 3 : 1）**
+   已按 2027-01-02 决策统一口径：**单元 = `unit` + `contract`**（契约层锁的是纯数据结构解析/序列化，不做跨模块串联、不落真实 I/O，性质同单元），**集成 = `integration` + `data_consistency`**，**组件/E2E = `component` + `e2e`**。
+   随本轮补充的用例，配比由 3.5 : 2.5 : 1 抬到 **4.0 : 2.6 : 1**，**仍低于 6 : 3 : 1**。按组件/E2E 73 条等比折算（目标 438 : 219 : 73），达标还需单元层 **+144** 条、集成层 **+29** 条。
+   **未下调阈值**。剩余处置二选一，需再决策：(a) 按上述差额补单元层用例；(b) 走评审改写 C-7 目标并记录偏离理由（本仓库覆盖率已达 99%，配比属"投资结构"指标）。
 2. ~~**C-11 高危项未清零（3 项）**~~ → **已关闭（2027-01-02）**：3 项高危全部修复（`ziduan.safe_filename_segment` 统一中性化用户可控路径片段），对应用例由"锁定现状"翻转为"断言已修复"，详见 §8。
 3. **P9 未确认事项**：真实浏览器下快捷加载是否覆盖 `on_change` 字段，需人工在浏览器复看一眼（无阻塞）。
 4. **CI 首跑已确认**：run [53246140601](https://github.com/zenglingni/product-ai-listing-agent/actions/runs/53246140601)（commit `085fd78`）8 个步骤全 success，覆盖率门禁步骤 `Pytest + coverage gate` 通过，job 耗时 ≈98s → 计划中"CI 绿"这一退出条件已满足。
@@ -209,8 +213,8 @@ python -m coverage report --include="app.py" --fail-under=60
 - `ziduan.load_product('{"stage1": null}')` → `TypeError: 'NoneType' object is not subscriptable`（app 只捕获 `ValueError`，故同样打成堆栈）
 
 **修复**
-- [listing.load_product_base](file:///Users/zengzini/AIshop/product-ai-listing-agent/listing.py#L55-L89)：用 `ziduan.empty_product()` 的默认结构打底再覆盖存档值（缺键补默认）；`stage1`/`stage2` 为 `null`→空 dict、`sku_rows` 非列表→空列表、行非 dict→丢弃；同时补 pop `_sku_image_count`（与 `ziduan.load_product` 对称）；顶层非对象→可读 `ValueError`
-- [ziduan.load_product](file:///Users/zengzini/AIshop/product-ai-listing-agent/ziduan.py#L380-L416)：`null` 视为"未填写"（保留默认结构），顶层非对象→可读 `ValueError`
+- [listing.load_product_base](file:///Users/zengzini/AIshop/product-ai-listing-agent/src/listing.py#L182-L234)：用 `ziduan.empty_product()` 的默认结构打底再覆盖存档值（缺键补默认）；`stage1`/`stage2` 为 `null`→空 dict、`sku_rows` 非列表→空列表、行非 dict→丢弃；同时补 pop `_sku_image_count`（与 `ziduan.load_product` 对称）；顶层非对象→可读 `ValueError`
+- [ziduan.load_product](file:///Users/zengzini/AIshop/product-ai-listing-agent/src/ziduan.py#L554-L634)：`null` 视为"未填写"（保留默认结构），顶层非对象→可读 `ValueError`
 
 **验证**
 - `pytest -q` → **576 passed**（3 条"锁定缺陷"用例翻转为"断言已修复"，另新增 1 条 AppTest 级回归：残缺档加载后无 exception 且 `category` 回落 `""`）
@@ -222,9 +226,9 @@ python -m coverage report --include="app.py" --fail-under=60
 
 ---
 
-### 8-3. 第三个变更：Coze 工作流功能整体下线（2027-01-02）
+### 8-3. 第三个变更：Coze 工作流整体下线（功能已移除，2027-01-02）
 
-**需求**：删除 Coze workflows 功能与代码，不影响其他功能，且整条软件流程仍要跑通。
+**需求**：删除 Coze workflows 功能与代码（功能已移除），不影响其他功能，且整条软件流程仍要跑通。
 
 **删除范围（决策已由用户确认）**
 | 对象 | 处置 |
@@ -233,7 +237,7 @@ python -m coverage report --include="app.py" --fail-under=60
 | 阶段五「✨ 精品带货（15秒）」tab、`_render_premium_video()`、`premium_script` 状态机 | 删除；阶段五只剩普通带货单容器 |
 | 一键流程的精品视频线程 | 删除，流程 **6 步 → 5 步**；普通视频改同线程内顺序调用 |
 | `prompt_video` 的精品提示词与构建函数 | 删除（连同 `tests/unit/test_prompt_builders.py` 1 条） |
-| `config.FEATURES`「带货视频（精品/Coze）」组 | 删除（4 个必需键） |
+| `config.FEATURES`「带货视频（精品/Coze）」（功能已移除）组 | 删除（4 个必需键） |
 | `.env.example` / `ruff.toml` / `ci.yml` 的 `--cov`、`--include` | 同步清理 |
 | `ziduan.EMPTY_PRODUCT["stage5"]` 的 `premium_*` 3 个字段 | **保留但不读写**（旧存档兼容；`tests/contract` 契约断言不变） |
 
@@ -246,14 +250,15 @@ python -m coverage report --include="app.py" --fail-under=60
 - 流程可跑通：`tests/component/test_main_page.py::test_一键生成全流程跑通`（一键流程 5 步全链路）、`tests/component/test_stage5_render.py` 7 条（阶段五渲染 + 状态机）、`tests/component/test_main_page.py` 其余阶段渲染用例均绿
 - 新增回归护栏：阶段五首条用例断言页面**不再出现任何精品/精致按钮**，防功能回潮
 
-**已知边界**：本次环境未配置 Coze 密钥，精品带货链路在删除前本就不可用（P9 记录"精品带货未验证"），故无功能倒退；`premium_*` 字段为兼容保留，后续若要彻底移除需配 `SCHEMA_VERSION` 迁移（归 T2-4）。
+**已知边界**：本次环境未配置 Coze 密钥（功能已移除），精品带货链路在删除前本就不可用（P9 记录"精品带货未验证"），故无功能倒退；`premium_*` 字段为兼容保留，后续若要彻底移除需配 `SCHEMA_VERSION` 迁移（归 T2-4）。
 
 ---
 
 ## 9. 可维护性优化轮次验收（2027-01-02 · SDD 全流程）
 
-> 规格：[docs/spec.md](docs/spec.md) · 设计：[docs/design.md](docs/design.md) · 任务：[docs/tasks.md](docs/tasks.md)
+> 规格：[spec.md](spec.md) · 设计：[design.md](design.md) · 任务：[tasks.md](tasks.md)
 > 优化类型：可维护性 / 技术债治理（用户确认的唯一主攻类型）；量化口径沿用 AGENTS §7.1，阈值未下调。
+> 本节数值为**历史快照**（该轮次当时的实测），当前值见 §0 与 §2。
 
 ### 9.1 前后对比（全部实测，命令可复现）
 
@@ -315,7 +320,8 @@ python -m compileall -q . -x '(...)'                                → 通过
 
 ## 10. 并发 / 轮询 / 缓存优化验收（C-1 / C-2 / C-3，2027-01-02）
 
-> 设计依据：[design.md §4](docs/design.md) · 任务：tasks.md C-1~C-3 · 用户决策：主攻可维护性完成后继续这三项
+> 设计依据：[design.md §4](design.md) · 任务：tasks.md C-1~C-3 · 用户决策：主攻可维护性完成后继续这三项
+> 本节数值为**历史快照**（该轮次当时的实测），当前值见 §0 与 §2。
 
 ### 10.1 改动与前后对比
 

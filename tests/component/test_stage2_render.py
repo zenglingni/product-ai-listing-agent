@@ -77,6 +77,7 @@ def test_阶段二识图解析失败给出可读错误(make_app, build_product, 
     import llm
 
     def boom(**kwargs):
+        """模拟识图返回非 JSON 文本：抛 ValueError，触发 app.py 的「解析失败」分支。"""
         raise ValueError("模型多输出了一句解释")
 
     monkeypatch.setattr(llm, "call_llm_vision_json", boom)
@@ -100,6 +101,7 @@ def test_阶段二识图接口异常给出错误提示(make_app, build_product, 
     import llm
 
     def boom(**kwargs):
+        """模拟识图接口层故障：抛 RuntimeError，触发「识图失败」通用异常分支。"""
         raise RuntimeError("连接超时")
 
     monkeypatch.setattr(llm, "call_llm_vision_json", boom)
@@ -162,6 +164,7 @@ def test_阶段二文案生成解析失败记录原始输出(make_app, build_pro
     import llm
 
     def boom(*args, **kwargs):
+        """模拟 LLM 返回不可解析文本：抛 ValueError，让 ai_raw_error 记录原始输出。"""
         raise ValueError("原始输出：抱歉，我无法完成")
 
     monkeypatch.setattr(llm, "call_llm_json", boom)
@@ -186,6 +189,7 @@ def test_阶段二文案生成接口异常(make_app, build_product, find_button,
     import llm
 
     def boom(*args, **kwargs):
+        """模拟 LLM 调用网络/接口层故障：抛 RuntimeError，触发「网络或接口错误」分支。"""
         raise RuntimeError("502 Bad Gateway")
 
     monkeypatch.setattr(llm, "call_llm_json", boom)

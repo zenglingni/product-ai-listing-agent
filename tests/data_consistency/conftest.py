@@ -100,6 +100,7 @@ def read_json():
     """读取落盘 JSON（统一 utf-8，避免测试里重复写编码参数）。"""
 
     def _read(path) -> dict:
+        """读回真实落盘的 JSON，供存档往返时逐字段 diff 使用。"""
         return json.loads(Path(path).read_text(encoding="utf-8"))
 
     return _read
@@ -110,6 +111,7 @@ def write_json(archive_dirs):
     """在商品存档目录里写一份任意内容的 JSON（用于造旧存档/脏档）。"""
 
     def _write(name: str, payload) -> str:
+        """往 tmp_path 的存档目录写一份 JSON（dict 或原始字符串），用来造旧 schema / 脏档样本。"""
         products, _ = archive_dirs
         path = products / name
         text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
@@ -137,6 +139,7 @@ def sku_row():
         composite="",
         prefix: str = "BAG",
     ) -> dict:
+        """造一行真实形态的 SKU 行：字段与 `make_sku_row` 一致，差价、图片与合成图可注入脏值。"""
         row = make_sku_row(color, prefix)
         row.update(
             {
@@ -161,6 +164,7 @@ def product_factory(sku_row):
     """
 
     def _build(name: str = "测试包", rows=None, stage1=None, **stages) -> dict:
+        """按需组装产品字典：默认两行 SKU 覆盖「有图/无图、有库存/空库存」两形态，`**stages` 追加阶段字段。"""
         product = empty_product()
         product["stage1"].update(
             {
@@ -212,6 +216,7 @@ def clock(monkeypatch):
 
         @classmethod
         def now(cls):
+            """替代 `datetime.now()`：返回基准时间加可拨动的秒偏移，保证同秒/跨秒场景可复现且无需 sleep。"""
             return cls.base + timedelta(seconds=cls.step)
 
     monkeypatch.setattr(listing, "datetime", _FakeDatetime)
@@ -231,6 +236,7 @@ def render_stage3(archive_dirs):
     """
 
     def _render(rows=None, axis2_values=None, axis2_name="尺寸") -> AppTest:
+        """以「已填态」启动真实 app.py 跑一次阶段三渲染，只取 `filled_form` 里的数据形态，不做渲染断言。"""
         product = empty_product()
         product["stage1"].update(
             {

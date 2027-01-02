@@ -1,4 +1,13 @@
-﻿# 视频生成界面：调用 yunwu/grok 接口创建视频任务并展示状态。
+﻿"""
+legacy/grok.py — yunwu/grok 视频生成试验台（已弃用，仅作历史参考）
+
+已弃用：2027-01-02 B-1 归档（决策见 docs/AGENTS.md §9.1）。主链路视频已改走智谱 BigModel
+CogVideoX（src/video_gen.py，云雾仅作兜底），本脚本与主应用无任何引用关系。
+
+约定：
+1. 本文件是 Streamlit 顶层脚本（import 即执行），不要在任何模块里 import 它；
+2. 本文件不参与 ruff / 覆盖率门禁（见 docs/test-plan.md §1.2），不在此新增代码。
+"""
 import streamlit as st
 import os
 import requests

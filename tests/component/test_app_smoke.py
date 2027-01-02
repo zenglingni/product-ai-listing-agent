@@ -20,10 +20,12 @@ LISTING_SAMPLE = {
 
 
 def _run_app() -> AppTest:
+    """用 AppTest.from_file("src/app.py") 真实跑一遍主页面（不预置 session_state），返回可供断言的实例。"""
     return AppTest.from_file(str(APP_PATH), default_timeout=120).run()
 
 
 def test_无任何存档时主页面可渲染():
+    """测试场景：仓库内无任何上架存档 → 验证点：主页面走空态分支 → 预期结果：无未捕获 exception。"""
     at = _run_app()
     assert not at.exception, at.exception[0].message
 
@@ -93,6 +95,7 @@ def test_阶段五智谱成功状态也会下载并写拼接清单(tmp_path, mon
                                      "video_result": [{"url": f"https://cdn.fake/{tid}.mp4"}]})
 
     def fake_download(url):
+        """模拟 video_gen.download_video：不真的下网络视频，把假 mp4 字节落到 tmp_path 并返回本地路径。"""
         p = tmp_path / url.rsplit("/", 1)[-1]
         p.write_bytes(b"fake-mp4")
         return str(p)

@@ -18,6 +18,7 @@
 7. **不声称未执行的验证**：未运行过的测试/构建不得报告为通过。
 8. **提交粒度**：一个原子任务一个提交；提交信息用 `type(scope): subject`（`feat|fix|refactor|test|docs|chore`）。
 9. **提 PR 前自查**：§7.4 的 Checklist 全绿，否则不算完成。
+10. **注释即交付物**：生产代码必须有中文模块 docstring（职责 + 设计约束/边界），公共函数写 `Args / Returns / Raises`；测试用例各写一行「场景 → 验证点 → 预期」，fixture 与 HTTP 替身各写一行「模拟谁 / 产出什么」。行内注释只写在不显然处（魔数、降级分支、兼容旧存档、打桩点、线程与超时），禁止复述代码。
 
 ---
 
@@ -407,8 +408,8 @@ PY
 | M-03 | 单文件规模 | 最大模块行数 | AST 统计 | **383**（`ui/pipeline.py`；拆分前 app.py 1,802 → 28 行；全仓无 >400 的文件） | ≤ 400 | ARCH | ✅ 达标 |
 | M-04 | 重复实现 | 中转上传 / SSE 解析 / 视频工作流 份数 | 人工盘点 | **2 / 0 / 0**（Coze 两份已删，原 4 / 2 / 2） | 1 / 1 / 1 | INT |
 | M-05 | 代码卫生 | 未使用 import 数 / 纯 `pass` except 数 / `print` 数 | `ruff` + AST 脚本 | **0 / 0 / 6**（2027-01-02 B-3/B-4：纯 `pass` 5→0、`print` 36→6，剩余 6 处为 `llm.py` 的 `__main__` CLI 输出，非日志） | 0 / 0 / 0（业务路径） | QA | ✅ 达标 |
-| M-06 | 测试覆盖 | 分母 A（逻辑层，10 个模块）行+分支覆盖；分母 B（表现层 `app.py` + `ui/*.py`）单独计分 | `pytest --cov`（CI 门禁） | **分母 A 99%**（930 stmts / 4 miss + 288 branch / 4 partial）/ **分母 B 90%**（1343 stmts / 103 miss + 458 branch / 65 partial；拆分前 app.py 单文件 1,210 stmts / 89%） | 分母 A ≥ 80%，分母 B ≥ 60% | QA | ✅ 达标 |
-| M-07 | 测试数量 | `pytest --collect-only` 计数 | CI | **567**（默认路径 553 passed + perf 11 + e2e 3，e2e 需系统 `python3`；`.venv` 口径 564） | ≥ 40 | QA | ✅ 达标 |
+| M-06 | 测试覆盖 | 分母 A（逻辑层，10 个模块）行+分支覆盖；分母 B（表现层 `app.py` + `ui/*.py`）单独计分 | `pytest --cov`（CI 门禁） | **分母 A 99%**（981 stmts / 4 miss + 302 branch / 4 partial）/ **分母 B 91%**（1343 stmts / 98 miss + 458 branch / 64 partial；其中 `app.py` 单独 89% = 7 stmts / 0 miss） | 分母 A ≥ 80%，分母 B ≥ 60% | QA | ✅ 达标 |
+| M-07 | 测试数量 | `pytest --collect-only` 计数 | CI | **592**（默认路径 578 passed + 1 skipped + 11 deselected(perf)；e2e 层 3 条需系统 `python3`，`.venv` 口径采集为 589 + 1 条整层 skip） | ≥ 40 | QA | ✅ 达标 |
 | M-08 | Streamlit 兼容 | 已移除/弃用 API 调用点 | `grep` + 冒烟 | **0**（阶段 0 已修 3 处） | 0 | UI |
 | M-09 | 生图并发 | 单次生成最大并发线程 | 代码审计 + 运行时打点 | **≤ 3**（`config.IMAGE_CONCURRENCY` 默认 3，线程池限流；改造前 12 张 = 12 线程） | 可配置，默认 3–5 | PERF | ✅ 达标
 | M-10 | UI 阻塞 | 单次交互脚本阻塞时长 | Streamlit rerun 计时 | 视频阶段最长 **≈600s（默认值不变）**，但轮询参数已外置为 `VIDEO_POLL_INTERVAL/VIDEO_POLL_TIMEOUT`，可按部署调小 | 长任务 0 阻塞，全部后台化 | PERF | ⚠️ 部分改善（可配置，未后台化）
@@ -418,7 +419,7 @@ PY
 | M-14 | 可定位性 | 失败任务能否凭 `job_id` 还原调用链 | 抽检 | **否**（仅 print） | 是 | PERF |
 | M-15 | 配置健壮性 | 缺 env 时的暴露时机 | 手工演练 | **启动即提示**（阶段 0 已实现非阻断提示 + 可读报错） | 启动即 fail-fast + 可读提示 | INT |
 | M-16 | 更新可复现 | 干净环境安装后一次启动成功 | CI / 手工 | **已验证**（干净 `.venv` + lock 安装 → 测试/渲染/启动全通过） | 是 | QA |
-| M-17 | 测试分层 | 八层目录各自用例数（C-7 统计口径：单元 = `unit`+`contract`，集成 = `integration`+`data_consistency`，组件/E2E = `component`+`e2e`） | `pytest --collect-only` 逐目录计数 | **单元 173 / 组件 70 / 集成 130 / 契约 101 / E2E 3 / 数据一致性 53 / 性能 11 / 安全 24**；按 C-7 口径 **274 : 183 : 73 = 3.8 : 2.5 : 1** | 每层独立目录、不混放；C-7 配比仍差 6 : 3 : 1 | QA | 部分达标（C-7 未达标，未下调阈值） |
+| M-17 | 测试分层 | 八层目录各自用例数（C-7 统计口径：单元 = `unit`+`contract`，集成 = `integration`+`data_consistency`，组件/E2E = `component`+`e2e`） | `pytest --collect-only` 逐目录计数 | **单元 193 / 组件 70 / 集成 135 / 契约 101 / E2E 3 / 数据一致性 55 / 性能 11 / 安全 24**（合计 **592**）；按 C-7 口径 **294 : 190 : 73 = 4.0 : 2.6 : 1** | 每层独立目录、不混放；C-7 配比仍差 6 : 3 : 1 | QA | 部分达标（C-7 未达标，未下调阈值） |
 
 > `待采集` 表示当前无真实凭证与网络条件完成运行期测量（见 §8.2），**不得用估算值填入基线**。
 
@@ -448,6 +449,7 @@ PY
 - [ ] 只改了本任务范围的文件
 - [ ] 新增/修改逻辑有测试，且测试确实运行过（附命令与输出）
 - [ ] 无新增 `print`、无新增裸 `except`、无新增未使用 import
+- [ ] 注释齐备：模块 docstring + 公共函数 `Args/Returns/Raises` + 用例一行「场景 → 验证点 → 预期」
 - [ ] 未新增依赖，或已在本文档记录并获批
 - [ ] `ziduan.EMPTY_PRODUCT` / 公共接口未被破坏（或已按 §6.2-4 走审批 + 迁移）
 - [ ] 已更新 `tasks.md` 状态与本文档相关章节
@@ -536,6 +538,8 @@ PY
 | 2027-01-02 | **存档读取器容错（"点一下就用不了"级缺陷）已修复**：实测存档放一份能被列出但结构残缺的 JSON（`stage2: null`、`sku_rows: null`），阶段一「📂 加载」（**无 try/except** 的 UI 路径）后下一次渲染抛 `KeyError: 'category'` → 整页堆栈、五阶段全不可用；同源还有 `load_product_base({"stage1": null})` → `AttributeError`、`load_product('{"stage1": null}')` → `TypeError`（app 只捕获 `ValueError`）。**修复**：`listing.load_product_base` 用 `ziduan.empty_product()` 默认结构打底再覆盖、null→空 dict、sku_rows 非列表→[]、行非 dict 丢弃、补 pop `_sku_image_count`、顶层非对象抛可读 `ValueError`；`ziduan.load_product` 的 `merge` 把 `null` 视为"未填写"并校验顶层类型。**验证**：`pytest -q` 574→**576 passed**（3 条锁定缺陷用例翻转 + 新增 1 条 AppTest 级回归），变异验证（去掉默认值打底 → 该用例立刻以 `KeyError: 'category'` 失败，还原后全绿），AppTest 手工复验 `exceptions: []`、`category: ''`，`ruff`/`mypy` 绿。**仍保留 5 项 P6 数据缺陷**（空 SKU key、`sku_code` 重复、库存类型漂移、`price` 不归一化、重复保存不幂等），均不阻断使用 | QA/ARCH | 已完成 |
 
 | 2027-01-02 | **Coze 工作流功能整体下线（用户需求：删除该功能与代码、不影响其他功能、整条流程仍可跑通）**。删除 3 个模块：`coze_workflow.py`（通用工作流驱动 + SSE 解析）、`cozedaihuo.py`（精品带货视频）、`coze_zhutu.py`（旧版死代码脚本），合计 -758 行；`app.py` 移除对应 3 个 import、阶段五「✨ 精品带货（15秒）」tab、`_render_premium_video()`（含 `premium_script` 状态机）、一键流程中的精品视频线程，**一键流程由 6 步收敛为 5 步（①识图→②文案→③表单→④主图→⑤详情图→⑥普通视频）**，普通视频改为同线程内顺序调用（顺带关闭 P1-5 的跨线程写 `session_state`）；`prompt_video.py` 删除 `VIDEO_PREMIUM_SYSTEM_PROMPT` / `build_premium_script_prompt`；`config.py` 删除「带货视频（精品/Coze）」功能组；`llm.py` 错误文案去掉"Coze 工作流"字样；`.env.example`、`ruff.toml` per-file-ignores、`.github/workflows/ci.yml` 的 `--cov`/`--include` 同步清理。**兼容性**：`ziduan.EMPTY_PRODUCT["stage5"]` 的 `premium_*` 三个字段**保留但不读写**，旧存档仍可正常加载（`tests/contract` 契约断言不变）。**测试**：删 `tests/integration/test_coze_workflow_sse.py`（31 条）与 13 条精品/URL 提取用例，改造 `test_stage5_render`（新增"精品入口已下线"断言）、`test_main_page`（一键流程改 5 步）、`test_config`、`test_input_boundaries`（纯 pass 基线 9→6）、`test_relay_guard`、`e2e/conftest`。**验证**：`pytest -q` 576→**532 passed**（0 failed，14 deselected）、`ruff`/`mypy`/`compileall` 全绿、覆盖率门禁分母 A **99%**（890 stmts）+ `app.py` **89%** 均达标；CLI 环境无 Coze 密钥，精品链路本就不可用，故本次无功能倒退 | ARCH/QA | 已完成 |
+
+| 2027-01-02 | **注释工程 + 文档对齐（用户需求：代码含测试代码详细中文注释、文档对齐）**。范围：`src/` 22 个生产文件（`ziduan`/`listing`/`config`/`platform_maps.capture`/`image_gen`/`video_gen`/`llm`/`prompt*`/`ui/*`/`app.py`）逐个补模块 docstring 与函数级 docstring（公共函数带 `Args/Returns/Raises`）；`src/legacy/` 4 个历史文件只补模块级"已弃用"说明（`yunwugpt2.py` 原首行注释误写成"云雾视频生成界面"、文末还残留一行重复注释，已更正/清理）；`tests/` 33 个测试文件按分层补模块三段式说明（场景/验证点/预期）+ 每个用例一行「场景 → 验证点 → 预期」+ 每个 fixture/私有 helper/HTTP 替身一行说明。**逻辑零改动的证据**：逐文件 AST 比对（剥离 docstring 后 `ast.dump` 与 `HEAD` 完全一致）全部 `[OK]`。**验证**：`pytest -q` **578 passed, 1 skipped, 11 deselected in 12.78s**；分母 A **99%**（981 stmts / 4 miss / 302 branch / 4 partial）、分母 B **91%**（1343 stmts / 98 miss / 458 branch / 64 partial）；`pytest -m perf` **11 passed / 0.84s**；`python3 -m pytest tests/e2e -m e2e -q` **3 passed / 9.81s**；死代理离线 **578 passed / 12.99s**；`ruff` / `mypy` / `compileall` 全绿。**文档对齐**：修 `docs/checklist.md` 3 处 `docs/docs/…` 死链；用例数口径统一为实测 **592**（unit 193 / component 70 / integration 135 / contract 101 / e2e 3 / data_consistency 55 / perf 11 / security 24）；C-7 配比回填 **294 : 190 : 73 = 4.0 : 2.6 : 1**（仍未达标，阈值未下调）；README / AGENTS §7.1 / checklist §0、§2、§3、§5 全部改实测值，历史阶段快照（checklist §1/§9/§10）标注"历史快照、当前值以 §0/§2 为准" | QA/ARCH | 已完成 |
 
 ### 9.3 接口契约变更记录
 | 日期 | 接口 | 变更 | 批准人 |

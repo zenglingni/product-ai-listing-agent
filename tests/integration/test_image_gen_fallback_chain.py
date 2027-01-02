@@ -57,14 +57,17 @@ def gen_env(monkeypatch, tmp_path, fake_http, sleep_calls):
 
 
 def _ark_ok(url: str = "https://cdn.fake/a.png"):
+    """造一个 Ark 成功响应（`data[0].url`）。"""
     return FakeResp({"data": [{"url": url}]})
 
 
 def _grsai_submit_ok(task_id: str = "task-1"):
+    """造一个 grsai 提交成功响应（`code=0` 且带任务号）。"""
     return FakeResp({"code": 0, "data": {"id": task_id}})
 
 
 def _grsai_poll_ok(url: str = "https://cdn.fake/g.png"):
+    """造一个 grsai 轮询终态成功响应（`status=succeeded` + results[0].url）。"""
     return FakeResp({"data": {"status": "succeeded", "results": [{"url": url}]}})
 
 
@@ -382,6 +385,7 @@ def test_参考图上传成功后URL传给grsai(gen_env, tmp_path, monkeypatch):
     ref2.write_bytes(b"R2")
 
     def upload_ok(kwargs):
+        """假中转上传：用请求里的 multipart 文件名拼出公网 URL，模拟"上传即返回可访问地址"。"""
         name = kwargs["files"]["image"][0]
         return FakeResp({"url": f"https://cdn.fake/{name}"})
 

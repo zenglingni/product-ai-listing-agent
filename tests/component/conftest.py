@@ -61,6 +61,7 @@ def make_app(sandbox):
     """返回 AppTest 工厂：预置 session_state 后由调用方决定何时 .run()。"""
 
     def _make(product=None, stage=1, ai_generated=False, state=None) -> AppTest:
+        """产出已预置 session_state 的 AppTest。"""
         at = AppTest.from_file(str(APP_PATH), default_timeout=120)
         at.session_state["stage"] = stage
         at.session_state["ai_generated"] = ai_generated
@@ -78,6 +79,7 @@ def build_product(png):
     """构造已填到某阶段的 product（默认带 1 行 SKU + 1 张实拍图）。"""
 
     def _build(rows=None, with_image=True, **stages) -> dict:
+        """产出填好阶段一（含 SKU 行）、并可按关键字覆盖任意阶段默认值的 product。"""
         from ziduan import empty_product
 
         product = empty_product()
@@ -111,6 +113,7 @@ def find_button():
     """按可见文案定位按钮（用于没有 key 的按钮）。"""
 
     def _find(at: AppTest, label: str):
+        """按可见中文文案在 at.button 中逐个比对找到按钮，找不到就抛出当前按钮清单便于排错。"""
         for btn in at.button:
             if btn.label == label:
                 return btn
@@ -126,6 +129,7 @@ def find_uploader():
     """按 widget key 定位 file_uploader（该元件不支持按 key 直接索引）。"""
 
     def _find(at: AppTest, key: str):
+        """在 at.get("file_uploader") 里按 key 匹配上传控件，因为该元件不支持 at[key] 直接索引。"""
         for el in at.get("file_uploader"):
             if el.key == key:
                 return el

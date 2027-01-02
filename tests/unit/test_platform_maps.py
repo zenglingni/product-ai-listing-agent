@@ -1,11 +1,23 @@
-"""平台映射与工作流解析的特征测试（T1-1）。
+"""L1 单元层：平台映射与识图录入链路的特征测试（T1-1 / P2）。
 
-覆盖：类目文件名归一化、发货时效映射。
-这些函数是"纯逻辑"，最适合作为重构时的回归锚点。
+覆盖对象：`platform_maps.capture` 的 `_category_to_filename` / `build_capture_prompt` /
+`capture_fields_from_image` / `load_field_map` / `list_available_maps`，以及
+`legacy.mapper._map_ship_time`。这些是"纯逻辑 + 单层落盘"，最适合作为重构时的
+回归锚点。
 
-P2 补充：platform_maps/capture.py 的识图录入链路 —— 全部通过 monkeypatch 把
-MAPS_DIR 重定向到 tmp_path、把 llm.call_llm_vision_json 打桩，绝不写入仓库
-platform_maps/pdd/，也不发真实网络请求。
+测试场景：1) 类目名转安全文件名（含 "/"、" > "、空格三种脏字符）；2) 发货时效
+映射（当日发 / 24h / 48h / 72h / 空 / None / 未知值）；3) 识图录入：生成提示词、
+识图结果落盘、按类目路径建子目录、图片与提示词透传 LLM、默认截图名；4) 映射读取：
+缺文件、已存在、清洗后匹配；5) 列举：下划线目录 / 根级文件 / 空目录 / 损坏 JSON
+四类噪声。
+
+验证点与预期结果：写入侧与读取侧必须共用同一套文件名清洗规则（否则永远读不到）；
+缺失映射返回 None 供调用方提示"请先录入"，损坏 JSON 回落文件名 stem 且不影响
+其他类目；提示词必须含平台类目与 8 种字段类型说明。
+
+打桩边界（L1）：全部通过 monkeypatch 把 `capture.MAPS_DIR` 重定向到 `tmp_path`、
+把 `llm.call_llm_vision_json` 打桩，绝不写入仓库 `platform_maps/pdd/`，也不发
+真实网络请求。
 """
 import json
 from datetime import date
@@ -35,6 +47,7 @@ from legacy.mapper import _map_ship_time
     ("带 空格 的类目", "带空格的类目"),
 ])
 def test_类目名转安全文件名(category, expected):
+    """五种类目形态（纯中文 / 含 "/" / 含 " > " 全路径 / 纯英文缩写 / 含空格） → 转成单层安全文件名 → "/" 变 "_"、" > " 变 "__"、空格被删除，结果不与目录层级冲突。"""
     assert _category_to_filename(category) == expected
 
 
@@ -47,11 +60,13 @@ def test_类目名转安全文件名(category, expected):
     ("72h", "48小时发货及晚点"),   # 现状：72h 降级为 48h
 ])
 def test_发货时效映射到平台选项(value, expected):
+    """四种发货时效输入（当日发 / 24h / 48h / 72h） → 映射到平台固定下拉选项 → 逐项命中，其中 72h 按现状降级为 48h（现状即契约）。"""
     assert _map_ship_time(value) == expected
 
 
 @pytest.mark.parametrize("value", ["", None])
 def test_空发货时效回落48小时(value):
+    """发货时效为空串 / None（用户未填） → 走默认分支 → 回落 "48小时发货及晚点"，不得把空值直接透传给平台表单。"""
     assert _map_ship_time(value) == "48小时发货及晚点"
 
 
@@ -75,6 +90,7 @@ def fake_vision(monkeypatch):
     state = {"kwargs": {}, "result": {"platform": "pdd", "category": "女包", "sections": []}}
 
     def _fake(**kwargs):
+        """模拟 `llm.call_llm_vision_json`：记录本次调用参数并回放 `state["result"]`，从而零付费调用地验证识图链路。"""
         state["kwargs"] = kwargs
         return dict(state["result"])
 

@@ -230,7 +230,7 @@ python -m compileall -q . -x '(\.venv|node_modules|output|images)'
 .venv/bin/python -m pytest -q
 ```
 
-实测基线：`578 passed, 1 skipped, 11 deselected`，约 14 秒。测试**全部离线**，AI provider 全部打桩，不花钱、不需要 key。
+实测基线：`578 passed, 1 skipped, 11 deselected`，约 12.8 秒；全量 **592** 条用例（含 perf 11 + e2e 3）。测试**全部离线**，AI provider 全部打桩，不花钱、不需要 key。
 
 ### 九个测试层
 

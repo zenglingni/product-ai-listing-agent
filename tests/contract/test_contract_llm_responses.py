@@ -1,7 +1,7 @@
-"""L4 契约层：Lock `llm` 对 OpenAI 兼容 chat completions 响应的全部假设。
+"""L4 契约层：锁死 `llm` 对 OpenAI 兼容 chat completions 响应的全部假设。
 
-契约范围
---------
+覆盖对象（契约范围）
+------------------
 1. 响应结构：`choices[0].message.content` 是字符串（文本与识图两条链路共用）。
 2. content 语义：JSON 任务下 content 是 JSON 字符串，代码只做 ``` 围栏清洗，
    不做前缀解释剥离、不做 schema 校验。
@@ -10,14 +10,36 @@
 4. 请求侧形态（与响应对偶，故一并锁死）：user content 是纯字符串还是
    image_url block 列表、bytes 图片内联为 data URL、超限图片先压缩。
 
+测试场景
+--------
+1. 样例结构自检：四份 chat completions 样例跑 schema，并用"把 content 改成数字"
+   反向验证 schema 真的能失败。
+2. 文本链路：实测样例原样返回、JSON 字符串解析、```json 围栏清洗。
+3. 漂移检测：缺 choices、choices 为空、content 为 null、顶层是数组、JSON 前后带
+   解释文本（P1-7 既有缺陷）。
+4. 识图链路：共用同一 content 契约、无图时 user content 退化为纯字符串、围栏 JSON、
+   非 OpenAI 兼容结构。
+5. 请求侧：bytes 内联为 data URL、超过上限的图片压缩到上限内、质量阶梯仍超限时缩尺寸、
+   无法解析的图片回退原图。
+
+验证点与预期结果
+--------------
+被测代码**只读 `choices[0].message.content`**，其余字段（id/created/usage/finish_reason…）
+不纳入必填，避免把"未被依赖的字段"也写成事实；结构漂移必须有确定行为（KeyError /
+IndexError / AttributeError / ValueError 或原样返回 None），不得静默返回空串；解析
+失败必须回显原始输出便于定位；压缩失败必须回退原图、不得返回空。
+
+打桩边界（L4）
+------------
+只锁响应结构的解析/序列化契约，**不跨模块串联**（不碰 UI、存档、批量编排）：
+`llm` 的模块级配置与 `requests.post` 全部打桩，未编排的请求直接判失败，全程离线。
+
 样例来源
 --------
 `tests/fixtures/llm_chat_completions*.json`：
 - `_source = "实测脱敏"` 的两份来自 2027-01-01 DeepSeek 冒烟实测
   （AGENTS §9.2：文本 `0.37s → 'OK'`、识图 `0.64s → '白色'`），仅保留被代码读取的字段。
 - `_source = "代码假设"` 的两份是 JSON 输出形态，未验证（真实凭证下的 JSON 输出未留存）。
-
-全程离线：`requests.post` 一律打桩，未编排的请求直接判失败。
 """
 import base64
 import io
@@ -83,14 +105,17 @@ class _FakeResp:
     """最小 requests.Response 替身：只实现 llm 用到的 3 个成员。"""
 
     def __init__(self, payload=None, status_code: int = 200):
+        """模拟 requests.Response 的 status_code/text，payload 即脱敏 chat completions 样例。"""
         self._payload = payload
         self.status_code = status_code
         self.text = json.dumps(payload, ensure_ascii=False)
 
     def json(self):
+        """模拟 requests.Response.json()：直接返回预置 dict，保证契约层不落真实 I/O。"""
         return self._payload
 
     def raise_for_status(self):
+        """模拟 4xx/5xx 时抛 HTTPError（status_code < 400 时不抛），供错误分支契约使用。"""
         if self.status_code >= 400:
             raise requests.exceptions.HTTPError(f"HTTP {self.status_code}", response=self)
 
@@ -110,6 +135,7 @@ def fake_chat(monkeypatch):
     calls = []
 
     def fake_post(url, **kwargs):
+        """模拟 llm.requests.post：记录调用并回当前样例；URL 不符直接断言，防止真的发网络。"""
         calls.append({"url": url, "kwargs": kwargs})
         if url != CHAT_URL:
             raise AssertionError(f"未编排的请求（说明真的发网络了）：{url}")
@@ -118,6 +144,7 @@ def fake_chat(monkeypatch):
     monkeypatch.setattr(llm.requests, "post", fake_post)
 
     def set_payload(fixture):
+        """切换下一次请求返回的样例，让同一 fixture 覆盖正常/围栏/纯文本/异常等多种响应契约。"""
         state["payload"] = fixture
 
     return calls, set_payload

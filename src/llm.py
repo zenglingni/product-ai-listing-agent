@@ -1,4 +1,20 @@
-﻿# 大模型调用封装：负责文本、视觉请求、重试和图片中转上传。
+﻿"""
+llm — 大模型调用封装：DeepSeek 文案生成与识图（重试、超时与 base64 内联）
+
+设计约束：
+1. 端点与模型全部由环境变量注入（YUNWU_CHAT_BASE_URL / YUNWU_TEXT_MODEL），
+   本模块只拼 OpenAI 兼容的 chat/completions 请求体，换 provider 无需改代码；
+2. 重试策略（2027-01-02）：只有 SSL / 连接 / 超时三类网络异常做指数退避重试，
+   共 MAX_RETRIES + 1 次、间隔 RETRY_DELAY × 2^attempt（2/4/8/16s）；
+   HTTP 4xx/5xx 由 raise_for_status 直接抛出，**不重试** —— 鉴权或参数错了
+   重试只会把失败打满；识图调用（call_llm_vision）完全不重试；
+3. 识图图片两条通道：配置了 PT_IMAGE_RELAY_URL 就先压缩再上传换公网 URL；
+   未配置则压缩后内联成 base64 data URL（2027-01-01 实测 DeepSeek 能读图），
+   这样单机部署不需要额外的图片中转服务；
+4. 超时统一用 (连接, 读取) 元组：文本与识图都是 (40, 300)，读取给足 300s 是因为
+   长文案生成常超过 1 分钟；图片上传中转单独给 60s；
+5. JSON 解析失败统一抛 ValueError 并附上原始输出，便于前端直接展示原文排错。
+"""
 import time
 import os
 import json
@@ -14,9 +30,10 @@ API_KEY = os.getenv("YUNWU_API_KEY", "")
 BASE_URL = os.getenv("YUNWU_CHAT_BASE_URL", "https://yunwu.ai/v1/chat/completions")
 MODEL_ID = os.getenv("YUNWU_TEXT_MODEL", "gpt-5.1")
 IMAGE_RELAY_URL = os.getenv("PT_IMAGE_RELAY_URL", "")
-TIMEOUT          = (40, 300)
+TIMEOUT          = (40, 300)  # (连接, 读取)：读取给足 300s，长文案生成常超过 1 分钟
 VISION_TIMEOUT   = (40, 300)  # 识图专用，与普通调用相同
 IMG_UPLOAD_TIMEOUT = 60              # 上传中转服务器超时
+# 网络类异常最多重试 4 次，退避 2/4/8/16s；HTTP 状态码错误不重试（见 _call）
 MAX_RETRIES      = 4
 RETRY_DELAY      = 2
 
@@ -26,7 +43,16 @@ RETRY_DELAY      = 2
 # ══════════════════════════════════════════════
 
 def _compress_image(image_bytes: bytes, max_mb: float = 2.0) -> bytes:
-    """压缩图片到指定大小以内，返回压缩后的 bytes。"""
+    """
+    压缩图片到指定大小以内，返回压缩后的 bytes（已达标或压缩失败则返回原图）。
+
+    Args:
+        image_bytes: 原始图片 bytes。
+        max_mb: 目标体积上限，默认 2.0 MB —— 识图接口对单图体积的实际容忍度。
+
+    Returns:
+        bytes: 压缩后的 JPEG 数据；原图已达标或压缩过程异常时返回原始 bytes。
+    """
     max_bytes = int(max_mb * 1024 * 1024)
     if len(image_bytes) <= max_bytes:
         return image_bytes
@@ -36,6 +62,7 @@ def _compress_image(image_bytes: bytes, max_mb: float = 2.0) -> bytes:
         img = Image.open(io.BytesIO(image_bytes))
         if img.mode in ("RGBA", "P"):
             img = img.convert("RGB")
+        # 先降质量（85→45）再缩尺寸：尺寸变化对识图影响更大，能不动就不动
         for quality in [85, 75, 65, 55, 45]:
             buf = io.BytesIO()
             img.save(buf, format="JPEG", quality=quality)
@@ -45,6 +72,7 @@ def _compress_image(image_bytes: bytes, max_mb: float = 2.0) -> bytes:
         # 还是太大：缩小尺寸
         w, h = img.size
         while True:
+            # 每轮缩到 80%；w < 400 视为到底线，避免为了体积把图缩成马赛克
             w, h = int(w * 0.8), int(h * 0.8)
             img = img.resize((w, h), Image.LANCZOS)
             buf = io.BytesIO()
@@ -63,6 +91,7 @@ MIME_MAP = {".png": "image/png", ".jpg": "image/jpeg",
 
 
 def _mime_of(filename: str) -> str:
+    """按扩展名查 MIME；未知类型兜底 image/png（模型对 MIME 错误比较敏感）。"""
     return MIME_MAP.get(Path(filename).suffix.lower(), "image/png")
 
 
@@ -133,6 +162,23 @@ def _build_user_content(user_prompt: str, image_urls: list[str] | None):
 # ══════════════════════════════════════════════
 
 def _call(user_content, system_prompt: str, model: str, timeout=None) -> str:
+    """
+    所有文本调用的底层实现：拼 OpenAI 兼容请求体 + 网络类异常重试。
+
+    Args:
+        user_content: 纯字符串，或 content block 列表（图文混合）。
+        system_prompt: 系统角色提示词。
+        model: 模型名。
+        timeout: 覆盖默认 TIMEOUT 的 (连接, 读取) 元组，None 表示用默认值。
+
+    Returns:
+        str: 模型返回的第一条 message.content 文本。
+
+    Raises:
+        requests.exceptions.SSLError / ConnectionError / Timeout:
+            退避重试 MAX_RETRIES 次后仍失败则抛出最后一次；
+        requests.HTTPError 等其余异常: 不重试，直接抛出（鉴权/参数错误重试无意义）。
+    """
     headers = {
         "Authorization": f"Bearer {API_KEY}",
         "Content-Type": "application/json",
@@ -146,6 +192,7 @@ def _call(user_content, system_prompt: str, model: str, timeout=None) -> str:
         "stream": False,
     }
     last_error = None
+    # 共尝试 MAX_RETRIES + 1 次；退避间隔 RETRY_DELAY × 2^attempt（2/4/8/16s）
     for attempt in range(MAX_RETRIES + 1):
         try:
             _to = timeout or TIMEOUT
@@ -161,6 +208,7 @@ def _call(user_content, system_prompt: str, model: str, timeout=None) -> str:
             else:
                 raise
         except Exception:
+            # 其余异常（主要是 HTTP 4xx/5xx）：重试无益，直接抛出
             raise
     raise last_error
 
@@ -170,7 +218,19 @@ def _call(user_content, system_prompt: str, model: str, timeout=None) -> str:
 # ══════════════════════════════════════════════
 
 def call_llm(user_prompt: str, system_prompt: str = "你是一个专业助手") -> str:
-    """纯文本调用，行为与之前完全一致。"""
+    """
+    纯文本调用，行为与之前完全一致。
+
+    Args:
+        user_prompt: 用户侧提示词。
+        system_prompt: 系统角色，默认 "你是一个专业助手"。
+
+    Returns:
+        str: 模型输出文本（不做任何清洗）。
+
+    Raises:
+        见 _call：网络异常重试耗尽或 HTTP 错误时抛出。
+    """
     return _call(user_prompt, system_prompt, MODEL_ID)
 
 
@@ -180,6 +240,17 @@ def call_llm_json(user_prompt: str, system_prompt: str = "你是一个专业助�
     成功       → 返回 dict
     解析失败   → raise ValueError（含原始输出，供调用方展示调试）
     网络失败   → 直接 raise
+
+    Args:
+        user_prompt: 用户侧提示词，建议显式要求"只输出 JSON"。
+        system_prompt: 系统角色。
+
+    Returns:
+        dict: 解析后的 JSON 对象。
+
+    Raises:
+        ValueError: 返回值不是合法 JSON。模型爱把 JSON 包进 ``` 代码块，
+            这里先剥离围栏再解析，符合本项目全部提示词的输出约定。
     """
     raw = call_llm(user_prompt, system_prompt)
     text = raw.strip()
@@ -200,10 +271,24 @@ def call_llm_vision(
 ) -> str:
     """
     识图调用。
+
     - images 里每项是 bytes（Streamlit 上传文件的 .read()）或已有的 URL 字符串。
     - bytes 的处理：配置了 PT_IMAGE_RELAY_URL 时上传换公网 URL；
       未配置时内联为 data URL（base64）直接交给模型，不依赖任何中转服务。
     - 返回字符串，失败直接 raise。
+
+    Args:
+        user_prompt: 针对图片的提问。
+        images: bytes 或 URL 字符串列表，顺序与 filenames 对齐。
+        system_prompt: 系统角色。
+        filenames: 与 images 一一对应的文件名，用于推断 MIME 类型。
+
+    Returns:
+        str: 模型对图片的文字分析结果。
+
+    Raises:
+        TypeError: images 里出现既非 bytes 也非 str 的元素。
+        Exception: 中转上传失败、HTTP 错误或超时（本函数刻意不重试）。
     """
     image_urls = []
     for i, img in enumerate(images):
@@ -215,6 +300,7 @@ def call_llm_vision(
             if IMAGE_RELAY_URL:
                 url = _upload_to_relay(img, fname)
             else:
+                # 无中转：先压缩再 base64 内联，避免请求体过大被网关截断
                 url = _to_data_url(_compress_image(img), fname)
             image_urls.append(url)
         else:
@@ -247,7 +333,19 @@ def call_llm_vision_json(
 ) -> dict:
     """
     识图 + 解析 JSON。
-    失败处理同 call_llm_json。
+
+    Args:
+        user_prompt: 针对图片的提问，建议显式要求"只输出 JSON"。
+        images: bytes 或 URL 字符串列表。
+        system_prompt: 系统角色。
+        filenames: 与 images 一一对应的文件名（推断 MIME）。
+
+    Returns:
+        dict: 解析后的 JSON 对象。
+
+    Raises:
+        ValueError: 输出不是合法 JSON（已先剥离 ``` 代码块围栏）；
+            其余异常同 call_llm_vision —— 失败处理与 call_llm_json 一致。
     """
     raw = call_llm_vision(user_prompt, images, system_prompt, filenames)
     text = raw.strip()
@@ -265,6 +363,7 @@ def call_llm_vision_json(
 # ══════════════════════════════════════════════
 
 if __name__ == "__main__":
+    # 本地手工验证识图用：把路径改成自己的图片，直接运行本文件即可
     TEST_IMAGE = r"D:\download\DOWN\image__00002_.png"
 
     print("=" * 60)
