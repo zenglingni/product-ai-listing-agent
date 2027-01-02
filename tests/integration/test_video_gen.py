@@ -107,4 +107,10 @@ def test_未配置智谱key时走云雾(monkeypatch):
     ({}, None),
 ])
 def test_视频地址提取兼容两种响应结构(data, expected):
-    assert video_gen._extract_video_url(data) == expected
+    assert video_gen.extract_video_url(data) == expected
+
+
+def test_成功状态同时覆盖云雾与智谱():
+    """回归 BUG-2：调用方不能只认云雾的 completed，必须把智谱的 SUCCESS 也当成功。"""
+    assert set(video_gen.SUCCESS_STATUSES) == {"completed", "SUCCESS"}
+    assert set(video_gen.SUCCESS_STATUSES) <= video_gen.FINAL_STATUSES

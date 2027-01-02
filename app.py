@@ -19,7 +19,8 @@ from prompt_video import (build_video_script_prompt, VIDEO_SCRIPT_SYSTEM_PROMPT,
                            parse_two_scripts, build_premium_script_prompt, VIDEO_PREMIUM_SYSTEM_PROMPT)
 from listing      import save_product, list_products, load_product_base, save_listing, list_listings
 from cozedaihuo   import run_video_workflow
-from video_gen    import create_video, query_task, download_video, POLL_TIMEOUT, POLL_INTERVAL, FINAL_STATUSES, SAVE_DIR
+from video_gen    import (create_video, query_task, download_video, POLL_TIMEOUT, POLL_INTERVAL,
+                          FINAL_STATUSES, SUCCESS_STATUSES, extract_video_url, SAVE_DIR)
 from image_gen    import generate_shot_images, GPTIMAGE2_MODELS, BANANA_MODELS
 from prompt_pdd   import (build_zhutu_prompts_llm, build_xiangxitu_prompts,
                           ZHUTU_SYSTEM_PROMPT)
@@ -1499,7 +1500,9 @@ def _render_normal_video(s1, s2, s5):
             st.info(f"任务1：`{s5['task_id1']}`  任务2：`{s5['task_id2']}`")
             prog_map = {"pending":10,"image_downloading":20,"video_generating":50,
                         "video_generation_completed":70,"video_upsampling":85,
-                        "video_upsampling_completed":95,"completed":100}
+                        "video_upsampling_completed":95,"completed":100,
+                        # 智谱（CogVideoX）用 task_status + 大写状态
+                        "PROCESSING":50,"SUCCESS":100}
             bar1, bar2 = st.empty(), st.empty()
             with st.spinner("视频生成中..."):
                 done1 = done2 = False
@@ -1508,19 +1511,31 @@ def _render_normal_video(s1, s2, s5):
                     try:
                         if not done1:
                             d1 = query_task(s5["task_id1"])
-                            st1 = d1.get("status","")
+                            st1 = d1.get("status") or d1.get("task_status", "")
                             bar1.progress(prog_map.get(st1,5), text=f"视频1：{st1}")
-                            if st1 == "completed":
-                                s5["path1"] = download_video(d1["video_url"]); done1 = True
+                            if st1 in SUCCESS_STATUSES:
+                                url1 = extract_video_url(d1)
+                                if url1:
+                                    s5["path1"] = download_video(url1)
+                                else:
+                                    st.warning(f"视频1 已完成但未返回地址：{str(d1)[:200]}")
+                                done1 = True
                             elif st1 in FINAL_STATUSES:
+                                st.warning(f"视频1 生成失败，状态：{st1}")
                                 done1 = True
                         if not done2:
                             d2 = query_task(s5["task_id2"])
-                            st2 = d2.get("status","")
+                            st2 = d2.get("status") or d2.get("task_status", "")
                             bar2.progress(prog_map.get(st2,5), text=f"视频2：{st2}")
-                            if st2 == "completed":
-                                s5["path2"] = download_video(d2["video_url"]); done2 = True
+                            if st2 in SUCCESS_STATUSES:
+                                url2 = extract_video_url(d2)
+                                if url2:
+                                    s5["path2"] = download_video(url2)
+                                else:
+                                    st.warning(f"视频2 已完成但未返回地址：{str(d2)[:200]}")
+                                done2 = True
                             elif st2 in FINAL_STATUSES:
+                                st.warning(f"视频2 生成失败，状态：{st2}")
                                 done2 = True
                     except Exception as e:
                         st.warning(f"查询异常：{e}")
@@ -1532,8 +1547,9 @@ def _render_normal_video(s1, s2, s5):
                             try:
                                 p1, p2 = s5["path1"], s5["path2"]
                                 lines = ["file '" + p1 + "'", "file '" + p2 + "'"]
+                                # ffmpeg concat 清单要求每条 file 指令独占一行，粘成一行会解析失败
                                 with open(listfile, "w") as lf:
-                                    lf.write("".join(lines))
+                                    lf.write("\n".join(lines) + "\n")
 
                                 subprocess.run([
                                     "ffmpeg", "-y", "-f", "concat", "-safe", "0",
@@ -1634,7 +1650,7 @@ def main():
         with tab_listing:
             listings = list_listings()
             if listings:
-                opts2 = {f"{l['product_name']} · {l['platform']} · {l['category']} ({l['saved_at'][:16]})": l["path"]
+                opts2 = {f"{l['name']} · {l['platform']} · {l['category']} ({l['saved_at'][:16]})": l["path"]
                          for l in listings}
                 sel2  = st.selectbox("上架存档", list(opts2.keys()), key="listing_select")
                 if st.button("✅ 查看上架数据"):

@@ -35,6 +35,10 @@ FINAL_STATUSES = {
     "SUCCESS", "FAIL",          # 智谱
 }
 
+# 各 provider 的"成功"状态（云雾 completed / 智谱 SUCCESS）。
+# 调用方判断是否可下载时必须用它，不要硬编码单个字符串。
+SUCCESS_STATUSES = ("completed", "SUCCESS")
+
 
 def _to_base64(image_bytes: bytes, filename: str) -> str:
     ext  = filename.rsplit(".", 1)[-1].lower()
@@ -112,8 +116,8 @@ def poll_until_done(task_id: str, callback=None) -> str:
         prog   = progress_map.get(status, 5)
         if callback:
             callback(status, prog)
-        if status in ("completed", "SUCCESS"):
-            url = _extract_video_url(data)
+        if status in SUCCESS_STATUSES:
+            url = extract_video_url(data)
             if not url:
                 raise Exception(f"完成但无视频地址：{str(data)[:300]}")
             return url
@@ -122,7 +126,7 @@ def poll_until_done(task_id: str, callback=None) -> str:
     raise Exception("轮询超时（10分钟）")
 
 
-def _extract_video_url(data: dict) -> str | None:
+def extract_video_url(data: dict) -> str | None:
     """兼容云雾（video_url）与智谱（video_result[].url）两种响应结构。"""
     if data.get("video_url"):
         return data["video_url"]
