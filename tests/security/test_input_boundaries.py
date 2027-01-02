@@ -49,6 +49,19 @@ def _find_calls(tree: ast.AST, attr_name: str) -> list[ast.Call]:
     ]
 
 
+def _ui_sources() -> dict[str, str]:
+    """返回表现层源码 {仓库相对路径: 文本} = app.py + ui/*.py。
+
+    B-7（2027-01-02）：app.py 拆分后，上传控件与上传赋值可能落在 ui/ 下任一阶段模块，
+    若仍只扫 app.py，用例会"因为代码搬了家"而漏检。因此把扫描范围扩大为整个表现层：
+    这是**扩大覆盖面**，原有断言条件（数量下限、禁用参数、原样 bytes 证据）一条未放宽。
+    """
+    sources = {"app.py": (REPO_ROOT / "app.py").read_text(encoding="utf-8-sig")}
+    for path in sorted((REPO_ROOT / "ui").glob("*.py")):
+        sources[f"ui/{path.name}"] = path.read_text(encoding="utf-8-sig")
+    return sources
+
+
 def find_pure_pass_lines(tree: ast.AST) -> list[int]:
     """
     返回"纯 pass"异常处理器的行号（`except` 那一行）：handler 体去掉文档字符串后只剩一个 `pass`。
@@ -101,21 +114,26 @@ PURE_PASS_BASELINE: dict[str, int] = {}
 
 def test_上传控件均未设置应用层体积上限():
     """
-    测试场景：解析 app.py，找出所有 `st.file_uploader(...)` 调用并检查关键字参数。
-    验证点：框架签名确实支持 `max_upload_size`，但应用 6 处调用一个都没传 ——
+    测试场景：解析表现层（app.py + ui/*.py），找出所有 `st.file_uploader(...)` 调用并检查关键字参数。
+    验证点：框架签名确实支持 `max_upload_size`，但应用内 5 处以上调用一个都没传 ——
              即上传体积完全依赖 Streamlit 全局默认，业务层没有"单图上限"。
     预期结果：调用数 ≥ 5 且无任何调用携带 max_upload_size / max_bytes 之类参数；
              一旦有人加了上限，本用例失败并提示更新该断言（属于改进，需人工确认）。
-    """
-    source = (REPO_ROOT / "app.py").read_text(encoding="utf-8-sig")
-    calls = _find_calls(ast.parse(source), "file_uploader")
 
-    assert len(calls) >= 5, f"app.py 中 file_uploader 调用数异常：{len(calls)}"
+    B-7（2027-01-02）：扫描范围由 app.py 单文件扩大为整个表现层（拆分后控件可能在 ui/stageN.py），
+    数量下限与"禁用体积参数"的断言保持不变。
+    """
+    calls = []
+    for rel, source in _ui_sources().items():
+        for call in _find_calls(ast.parse(source), "file_uploader"):
+            calls.append((rel, call))
+
+    assert len(calls) >= 5, f"表现层 file_uploader 调用数异常：{len(calls)}"
 
     size_kwargs = {"max_upload_size", "max_size", "max_bytes", "limit"}
     offenders = [
-        (call.lineno, sorted(kw.arg for kw in call.keywords if kw.arg in size_kwargs))
-        for call in calls
+        (rel, call.lineno, sorted(kw.arg for kw in call.keywords if kw.arg in size_kwargs))
+        for rel, call in calls
         if any(kw.arg in size_kwargs for kw in call.keywords)
     ]
     assert offenders == [], f"上传控件已出现体积参数（请更新用例说明）：{offenders}"
@@ -128,21 +146,24 @@ def test_上传控件均未设置应用层体积上限():
 def test_上传字节未经压缩直接驻留session_state():
     """
     测试场景：AGENTS P3-2 指出的"上传图 bytes 全量驻留 session_state，无压缩、无上限"。
-    验证点：app.py 的上传赋值是 `.read()` 原样 bytes，且 app.py 内**没有任何**压缩调用；
+    验证点：表现层的上传赋值是 `.read()` 原样 bytes，且表现层内**没有任何**压缩调用；
              压缩实现只在 llm.py，且只在"发往外部服务前"才触发。
-    预期结果：app.py 中 `_compress_image` 引用数 = 0、llm.py 中 ≥ 2；
+    预期结果：表现层 `_compress_image` 引用数 = 0、llm.py 中 ≥ 2；
              原样写入的两处赋值在源码中可见（给出准确代码作为证据）。
-    """
-    app_source = (REPO_ROOT / "app.py").read_text(encoding="utf-8-sig")
-    app_names = {
-        node.id for node in ast.walk(ast.parse(app_source)) if isinstance(node, ast.Name)
-    } | {
-        node.attr for node in ast.walk(ast.parse(app_source)) if isinstance(node, ast.Attribute)
-    }
-    assert "_compress_image" not in app_names, "app.py 已开始压缩上传图，请更新该用例（缺口正在收口）"
 
-    assert 'row["sku_image"] = sku_up.read()' in app_source, "SKU 单图仍是原样 bytes 写入，请复核"
-    assert 'row["images"] = [f.read() for f in refs_up]' in app_source, "参考图集仍是原样 bytes 写入，请复核"
+    B-7（2027-01-02）：同上，扫描范围改为整个表现层；断言条件不变。
+    """
+    ui_sources = _ui_sources()
+    ui_combined = "\n".join(ui_sources.values())
+    ui_names = set()
+    for source in ui_sources.values():
+        tree = ast.parse(source)
+        ui_names |= {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+        ui_names |= {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
+    assert "_compress_image" not in ui_names, "表现层已开始压缩上传图，请更新该用例（缺口正在收口）"
+
+    assert 'row["sku_image"] = sku_up.read()' in ui_combined, "SKU 单图仍是原样 bytes 写入，请复核"
+    assert 'row["images"] = [f.read() for f in refs_up]' in ui_combined, "参考图集仍是原样 bytes 写入，请复核"
 
     llm_source = (REPO_ROOT / "llm.py").read_text(encoding="utf-8-sig")
     llm_tree = ast.parse(llm_source)
