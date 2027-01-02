@@ -306,6 +306,31 @@ def safe_filename_segment(value, fallback: str = "未命名",
     return _truncate_utf8(name, max_bytes)
 
 
+def _normalize_stock_str(value) -> str:
+    """
+    库存反向归一化为字符串，永不抛异常（A-2，2027-01-02）。
+
+    背景：存档态 `stock` 按契约是整数（见 contract 层 `_row_schema(stock_type)`），
+    但内存态、SKU 矩阵与上架存档的 `库存` 必须是字符串。
+    修复前 `load_product_base` 不做还原，整数会沿"存档 → 矩阵 → 平台表单"漂移。
+
+    规则：
+    - None / bool / 空白 → ""（空串在 UI 表示"未填"，矩阵层会回落默认库存）；
+    - 字符串 → strip（保持用户输入原样，如 "12 " → "12"）；
+    - 整数 → str；整数值浮点 → 去掉 ".0"；非整数浮点 → `format(v, "g")`；
+    - nan / inf → ""（不能把 "nan" 写进表单）。
+    """
+    if value is None or isinstance(value, bool):
+        return ""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return ""
+        return str(int(value)) if value.is_integer() else format(value, "g")
+    return str(value)
+
+
 def _normalize_price_str(value) -> str:
     """
     价格归一化为字符串，永不抛异常。

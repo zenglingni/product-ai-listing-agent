@@ -113,10 +113,10 @@ def test_存档往返_除丢失项外每个字段逐一相等(archive_dirs, cloc
 
     assert loaded["stage1"]["sku_rows"] == [
         {"color": "黑色", "sku_image": None, "images": [], "composite": "/tmp/ref/black.jpg",
-         "sku_code": "BAG-BLK", "price": "89.00", "stock": 12},
+         "sku_code": "BAG-BLK", "price": "89.00", "stock": "12"},
         {"color": "白色", "sku_image": None, "images": [], "composite": "",
-         "sku_code": "BAG-WHT", "price": "99.00", "stock": DEFAULT_STOCK},
-    ], "存档态库存已归一化为整数（这是唯一允许的类型变化）"
+         "sku_code": "BAG-WHT", "price": "99.00", "stock": str(DEFAULT_STOCK)},
+    ], "读回后库存已还原为字符串（A-2）：往返不再发生库存类型漂移"
 
 
 def test_存档往返_SKU行键集合先收敛为5字段再补齐为7字段(archive_dirs, clock, product_factory, read_json):

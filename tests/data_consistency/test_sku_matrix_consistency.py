@@ -10,6 +10,7 @@
 三形态同名字段语义等价；以及两个已登记缺陷的锁定（不粉饰为"正确行为"）。
 """
 import json
+from pathlib import Path
 
 import pytest
 
@@ -254,19 +255,17 @@ def test_拼单价差额在各轴展开值上保持一致():
     assert {m["pin_price"] for m in bad_diff} == {"99.0", "87.0"}
 
 
-def test_已知缺陷_存档读回的整数库存使矩阵库存类型漂移(archive_dirs, clock):
+def test_已修复_存档读回的整数库存被还原为字符串库存(archive_dirs, clock):
     """测试场景：用户填了字符串库存 → 保存存档 → 重新载入存档 → 再算矩阵。
 
-    验证点：**缺陷记录（L6 新发现）**——存档链路把库存归一化成整数落盘，
-             `load_product_base` 读回时**不还原为字符串**，于是矩阵里的 `stock`
-             变成 int。下游 `_render_pdd_sku` 直接把该值写进
-             `filled_form["sku_matrix"]["库存"]`，`save_listing` 再原样落盘，
-             结果是上架存档出现整数库存，而契约层
-             （`tests/contract/test_contract_product_json.py::LISTING_SCHEMA`）
-             要求 `库存` 为字符串。类型在"存档→矩阵→上架存档"这条链上漂移。
+    验证点（A-2 修复后）：存档态 `stock` 按契约是整数，内存态/矩阵态必须是字符串
+             （LISTING_SCHEMA 要求 `库存` 为 string）。修复前 `load_product_base`
+             不做还原，整数会一路漂移到平台表单与上架存档。
+             A-2 起把还原放在"入内存"边界，且**存档落盘形态不变**（仍是整数），
+             因此旧存档与手工编辑存档走同一条修复路径。
 
-    预期结果：内存态 stock 是 "12"（str）→ 矩阵态是 12（int）；
-             同一商品未存档时矩阵态是 "12"（str）。这是现状而非期望行为。
+    预期结果：内存态 stock 是 "12"（str）→ 矩阵态也是 "12"（str）；
+             存档文件里的 stock 仍是整数 12（契约要求，不许改）。
     """
     product_row = _row("黑色", "100.00", "12")
     s1_memory = {"sku_rows": [product_row], "sku_axis2_values": [], "pin_price_diff": "1"}
@@ -276,12 +275,17 @@ def test_已知缺陷_存档读回的整数库存使矩阵库存类型漂移(arc
 
     path = listing.save_product(product)
     clock.step = 1
+
+    # 存档落盘仍是整数（契约：存档态 stock 为 integer），确认修复没有偷偷改存档格式
+    archived = json.loads(Path(path).read_text(encoding="utf-8"))
+    assert archived["stage1"]["sku_rows"][0]["stock"] == 12
+
     loaded = listing.load_product_base(path)
     drifted = build_sku_matrix(loaded["stage1"])[0]
 
-    assert loaded["stage1"]["sku_rows"][0]["stock"] == 12
-    assert drifted["stock"] == 12 and not isinstance(drifted["stock"], str), \
-        "缺陷：存档读回把库存变成 int，随后进入平台表单/上架存档带来类型漂移"
+    assert loaded["stage1"]["sku_rows"][0]["stock"] == "12"
+    assert drifted["stock"] == "12" and isinstance(drifted["stock"], str), \
+        "存档读回后库存必须还原为字符串，否则进入平台表单带来类型漂移"
 
 
 # ══════════════════════════════════════════════

@@ -59,7 +59,7 @@ def load_product_base(path: str) -> dict:
     绝不对 None 做下标/迭代；同时用 `EMPTY_PRODUCT` 补齐缺失键 —— app.py 是按
     `s1["category"]` 这类下标取值的，存档少一个键就会把整页打成 KeyError（点一下就用不了）。
     """
-    from ziduan import empty_product, _normalize_price_str
+    from ziduan import empty_product, _normalize_price_str, _normalize_stock_str
 
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, dict):
@@ -80,6 +80,9 @@ def load_product_base(path: str) -> dict:
         # A-1（2027-01-02）：这里也是"入内存"的归一化边界。旧存档（A-1 修复前落盘）
         # 的价格可能是数字，必须在读入时收敛为字符串，否则 int 会继续流向矩阵与平台表单。
         row["price"] = _normalize_price_str(row.get("price"))
+        # A-2（2027-01-02）：存档里的库存是整数（契约允许），内存态必须是字符串，
+        # 否则整数会一路漂移到 SKU 矩阵、平台表单与上架存档（违反 LISTING_SCHEMA）。
+        row["stock"] = _normalize_stock_str(row.get("stock"))
     stage1["sku_rows"] = rows
 
     raw_s2 = data.get("stage2")

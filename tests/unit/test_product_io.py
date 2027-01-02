@@ -379,14 +379,15 @@ def test_加载商品存档保留stage2并补识图空值(archive):
 
 def test_保存商品再加载可往返保留SKU字段(archive):
     """测试场景：save_product 落盘后用 load_product_base 读回。
-    验证点：两个函数对 SKU 行的字段契约一致（颜色/价格/库存/货号）。
-    预期结果：字段逐一相等，库存为整数 12。
+    验证点（A-2，2027-01-02 更新）：两个函数对 SKU 行的字段契约一致（颜色/价格/库存/货号）；
+             存档里库存是整数，但读回内存时必须还原为字符串，否则会漂移到平台表单。
+    预期结果：字段逐一相等，库存为字符串 "12"。
     """
     p = _product_with_sku()
     out = listing.load_product_base(listing.save_product(p))
     row = out["stage1"]["sku_rows"][0]
     assert (row["color"], row["price"], row["stock"], row["sku_code"]) == \
-        ("黑色", "89", 12, "BAG-BLK")
+        ("黑色", "89", "12", "BAG-BLK")
     assert out["stage1"]["name_zh"] == "测试包"
 
 
