@@ -183,6 +183,7 @@ python -m coverage report --include="app.py" --fail-under=60
 **兼容性（红线：不破坏用户已录入数据）**：保留历史替换链，`_category_to_filename("箱包皮具/女包/男包 > 女包 > 手提包")` 仍等于既有文件名 `箱包皮具_女包_男包__女包__手提包`；仓库内既有 `platform_maps/pdd/*.json` 实测仍可读。
 
 **验证证据（全部现场执行）**
+- **CI**：[run 53247245361](https://github.com/zenglingni/product-ai-listing-agent/actions/runs/53247245361)（commit `181e514`）success，job ≈81s（含覆盖率门禁）
 - `pytest -q` → **574 passed, 1 skipped, 11 deselected**（572 → 574：4 条"锁定缺陷"用例翻转为"断言已修复"，另新增 2 条）
 - `pytest tests/security -q` → **24 passed**
 - 变异验证：删掉 `replace("\\", "_")` 后安全层立即 **2 failed**（报错点名 `product_\..\evil_...json` 仍含反斜杠）；还原后 24 passed
