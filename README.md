@@ -309,7 +309,8 @@ python -m compileall -q . -x '(\.venv|node_modules|output|images)'
 补充说明：
 
 - 生图与视频都支持 **base64 内联传图**，因此中转服务只是兜底，可长期留空；
-- 非法值（如 `IMAGE_CONCURRENCY=0`）会回落到默认值而不是崩溃——启动可用性优先。
+- 非法值（如 `IMAGE_CONCURRENCY=0`）会回落到默认值而不是崩溃——启动可用性优先；
+- **带默认值的地址/模型变量（`*_BASE_URL`、`*_MODEL`）不要留空**：`os.getenv` 的默认值只在"变量未定义"时生效，写成 `YUNWU_BASE_URL=` 会把请求地址覆盖成空串。不需要时请删除整行。
 
 ---
 
