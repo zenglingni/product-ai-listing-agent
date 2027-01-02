@@ -4,6 +4,10 @@ import os
 import json
 import requests
 from pathlib import Path
+import logging
+
+# 统一日志（B-3，2027-01-02）：不再用 print 当日志，便于 CI 与运行时统一采集
+logger = logging.getLogger(__name__)
 
 # ── 配置常量 ──
 API_KEY = os.getenv("YUNWU_API_KEY", "")
@@ -36,7 +40,7 @@ def _compress_image(image_bytes: bytes, max_mb: float = 2.0) -> bytes:
             buf = io.BytesIO()
             img.save(buf, format="JPEG", quality=quality)
             if buf.tell() <= max_bytes:
-                print(f"[llm] 图片压缩: {len(image_bytes)//1024}KB → {buf.tell()//1024}KB (quality={quality})")
+                logger.info(f"[llm] 图片压缩: {len(image_bytes)//1024}KB → {buf.tell()//1024}KB (quality={quality})")
                 return buf.getvalue()
         # 还是太大：缩小尺寸
         w, h = img.size
@@ -46,10 +50,10 @@ def _compress_image(image_bytes: bytes, max_mb: float = 2.0) -> bytes:
             buf = io.BytesIO()
             img.save(buf, format="JPEG", quality=75)
             if buf.tell() <= max_bytes or w < 400:
-                print(f"[llm] 图片缩尺寸压缩: {w}x{h}")
+                logger.info(f"[llm] 图片缩尺寸压缩: {w}x{h}")
                 return buf.getvalue()
     except Exception as e:
-        print(f"[llm] 压缩失败，使用原图: {e}")
+        logger.warning(f"[llm] 压缩失败，使用原图: {e}")
     return image_bytes
 
 
@@ -86,7 +90,7 @@ def _upload_to_relay(image_bytes: bytes, filename: str = "image.png") -> str:
             "请在项目根目录 .env 中补齐后重试（参考 .env.example）。"
         )
     image_bytes = _compress_image(image_bytes)  # 上传前压缩
-    print(f"[llm] 上传图片到中转 {filename} ({len(image_bytes)//1024}KB)...")
+    logger.info(f"[llm] 上传图片到中转 {filename} ({len(image_bytes)//1024}KB)...")
 
     resp = requests.post(
         IMAGE_RELAY_URL,

@@ -5,6 +5,10 @@ import time
 import requests
 from pathlib import Path
 from datetime import datetime
+import logging
+
+# 统一日志（B-3，2027-01-02）：不再用 print 当日志，便于 CI 与运行时统一采集
+logger = logging.getLogger(__name__)
 
 API_KEY = os.getenv("YUNWU_API_KEY", "")
 API_BASE = os.getenv("YUNWU_BASE_URL", "https://yunwu.ai")
@@ -63,7 +67,7 @@ def create_video(prompt: str, image_bytes: bytes, filename: str = "image.png") -
         task_id = data.get("id")
         if not task_id:
             raise Exception(f"提交失败：{data}")
-        print(f"[video_gen] 智谱任务已提交 id={task_id} status={data.get('task_status')}")
+        logger.info(f"[video_gen] 智谱任务已提交 id={task_id} status={data.get('task_status')}")
         return task_id
 
     payload = {

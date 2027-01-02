@@ -4,11 +4,17 @@
 Streamlit 1.62.0（版本以 requirements.txt 锁定值为准）
 """
 import json
+import logging
 import os
 import streamlit as st
 from dotenv import load_dotenv
 
 load_dotenv()
+
+# 统一日志入口（B-3，2027-01-02）：各模块内部一律用 logging，不再用 print 当日志；
+# 这里只配置一次（basicConfig 在已有 handler 时是空操作，Streamlit 每次 rerun 都安全）。
+logging.basicConfig(level=logging.INFO,
+                    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 
 from llm     import call_llm_json, call_llm_vision_json
 from ziduan  import empty_product, make_sku_row, export_sku_rows, export_product, load_product, build_sku_matrix, OUTPUT_FIELDS, PDD_OUTPUT_FIELDS, CATEGORY_OPTIONS, DEFAULT_STOCK

@@ -6,6 +6,10 @@ import queue
 import requests
 from pathlib import Path
 import uuid
+import logging
+
+# 统一日志（B-3，2027-01-02）：不再用 print 当日志，便于 CI 与运行时统一采集
+logger = logging.getLogger(__name__)
 
 API_KEY = os.getenv("GRSAI_API_KEY", "")
 BASE_URL = os.getenv("GRSAI_BASE_URL", "https://grsaiapi.com")
@@ -54,7 +58,7 @@ def _upload_image(image_path: str, server_url: str) -> str | None:
             return url
         return None
     except Exception as e:
-        print(f"[image_gen] 上传失败 {image_path}: {e}")
+        logger.warning(f"[image_gen] 上传失败 {image_path}: {e}")
         return None
 
 
@@ -94,7 +98,7 @@ def _poll(task_id: str, timeout: int = 300) -> str | None:
             results = res.get("results", [])
             return results[0]["url"] if results else None
         elif status == "failed":
-            print(f"[image_gen] 生图失败: {res.get('failure_reason')} {res.get('error')}")
+            logger.warning(f"[image_gen] 生图失败: {res.get('failure_reason')} {res.get('error')}")
             return None
     return None
 
@@ -125,7 +129,7 @@ def _call_yunwu(prompt: str, model: str,
                     content = requests.get(u, timeout=30).content
                     files.append(("image[]", (f"ref_{i}.jpg", content, "image/jpeg")))
                 except Exception as e:
-                    print(f"[image_gen] 云雾下载参考图失败 {u}: {e}")
+                    logger.warning(f"[image_gen] 云雾下载参考图失败 {u}: {e}")
             resp = requests.post(
                 "https://yunwu.ai/v1/images/edits",
                 headers=headers,
@@ -143,10 +147,10 @@ def _call_yunwu(prompt: str, model: str,
         data = resp.json()
         if "data" in data:
             return data["data"][0].get("url") or data["data"][0].get("b64_json")
-        print(f"[image_gen] 云雾({model})返回异常: {data}")
+        logger.warning(f"[image_gen] 云雾({model})返回异常: {data}")
         return None
     except Exception as e:
-        print(f"[image_gen] 云雾({model})调用失败: {e}")
+        logger.warning(f"[image_gen] 云雾({model})调用失败: {e}")
         return None
 
 
@@ -168,7 +172,7 @@ def _image_to_data_url(path: str) -> str | None:
     try:
         data = Path(path).read_bytes()
     except OSError as e:
-        print(f"[image_gen] 读取参考图失败 {path}: {e}")
+        logger.warning(f"[image_gen] 读取参考图失败 {path}: {e}")
         return None
     mime = _MIME_MAP.get(Path(path).suffix.lower(), "image/png")
     return f"data:{mime};base64," + base64.b64encode(data).decode()
@@ -206,15 +210,15 @@ def _call_ark(prompt: str, ref_urls: list[str] | None = None,
             timeout=(10, 180),
         )
         if resp.status_code != 200:
-            print(f"[image_gen] Ark HTTP {resp.status_code}: {resp.text[:200]}")
+            logger.warning(f"[image_gen] Ark HTTP {resp.status_code}: {resp.text[:200]}")
             return None
         data = resp.json().get("data") or []
         if not data:
-            print(f"[image_gen] Ark 返回无 data: {str(resp.json())[:200]}")
+            logger.warning(f"[image_gen] Ark 返回无 data: {str(resp.json())[:200]}")
             return None
         return data[0].get("url") or data[0].get("b64_json")
     except Exception as e:
-        print(f"[image_gen] Ark 调用失败: {e}")
+        logger.warning(f"[image_gen] Ark 调用失败: {e}")
         return None
 
 
@@ -222,7 +226,7 @@ def _call_ark(prompt: str, ref_urls: list[str] | None = None,
 
 def _submit_gptimage2(prompt: str, model: str, size: str,
                       ref_urls: list[str] | None = None) -> str:
-    print(f"[image_gen] 提交生图 model={model} size={size}")
+    logger.info(f"[image_gen] 提交生图 model={model} size={size}")
     payload = {
         "model": model,
         "prompt": prompt,
@@ -280,28 +284,28 @@ def _worker(index: int, prompt: str, model: str, size: str,
                     task_id = _submit_banana(prompt, model, size, ref_urls, image_size)
                     url     = _poll(task_id)
                     if url:
-                        print(f"[image_gen] banana {image_size} 成功 index={index}")
+                        logger.info(f"[image_gen] banana {image_size} 成功 index={index}")
                         break
-                    print(f"[image_gen] banana {image_size} 返回空，尝试降级")
+                    logger.warning(f"[image_gen] banana {image_size} 返回空，尝试降级")
                 except Exception as e:
-                    print(f"[image_gen] banana {image_size} 失败 index={index}: {e}")
+                    logger.warning(f"[image_gen] banana {image_size} 失败 index={index}: {e}")
 
         else:
             # 降级链：Ark（火山方舟）→ 云雾 gpt-image-2-all → 云雾 gpt-image-2 → grsai
             if ARK_API_KEY:
-                print(f"[image_gen] 尝试 Ark {ARK_IMAGE_MODEL} index={index}")
+                logger.info(f"[image_gen] 尝试 Ark {ARK_IMAGE_MODEL} index={index}")
                 url = _call_ark(prompt, ref_urls, ref_paths)
 
             if not url and YUNWU_IMAGE_ENABLED:
-                print(f"[image_gen] 尝试云雾 gpt-image-2-all index={index}")
+                logger.info(f"[image_gen] 尝试云雾 gpt-image-2-all index={index}")
                 url = _call_yunwu(prompt, "gpt-image-2-all", ref_urls)
 
             if not url and YUNWU_IMAGE_ENABLED:
-                print(f"[image_gen] 云雾 gpt-image-2-all 失败，降级云雾 gpt-image-2 index={index}")
+                logger.warning(f"[image_gen] 云雾 gpt-image-2-all 失败，降级云雾 gpt-image-2 index={index}")
                 url = _call_yunwu(prompt, "gpt-image-2", ref_urls)
 
             if not url and API_KEY:
-                print(f"[image_gen] 降级 grsai index={index}")
+                logger.info(f"[image_gen] 降级 grsai index={index}")
                 task_id = _submit_gptimage2(prompt, "gpt-image-2", size, ref_urls)
                 url     = _poll(task_id)
 
@@ -312,7 +316,7 @@ def _worker(index: int, prompt: str, model: str, size: str,
             q.put({"index": index, "url": None})
 
     except Exception as e:
-        print(f"[image_gen] worker error index={index}: {e}")
+        logger.warning(f"[image_gen] worker error index={index}: {e}")
         q.put({"index": index, "url": None, "error": str(e)})
 
 
@@ -358,23 +362,23 @@ def generate_shot_images(
         ref_paths.append(ref_scene)
 
     if not ref_paths:
-        print("[image_gen] 无参考图，使用普通生图")
+        logger.info("[image_gen] 无参考图，使用普通生图")
         return generate_images(prompts, backend, model, size)
 
     if upload_server:
-        print(f"[image_gen] 上传 {len(ref_paths)} 张参考图...")
+        logger.info(f"[image_gen] 上传 {len(ref_paths)} 张参考图...")
         ref_urls = _upload_refs(ref_paths, upload_server)
         if ref_urls:
-            print(f"[image_gen] 上传成功 {len(ref_urls)} 张")
+            logger.info(f"[image_gen] 上传成功 {len(ref_urls)} 张")
         else:
-            print("[image_gen] 参考图上传全部失败，Ark 改为内联，其余 provider 无参考图")
+            logger.warning("[image_gen] 参考图上传全部失败，Ark 改为内联，其余 provider 无参考图")
     else:
         # Ark 支持 base64 内联参考图，因此没有图片公网中转也能带参考图生图
         ref_urls = []
-        print("[image_gen] 未配置上传服务器：参考图将以 base64 内联（Ark 支持）")
+        logger.info("[image_gen] 未配置上传服务器：参考图将以 base64 内联（Ark 支持）")
 
     if not ref_urls and not ARK_API_KEY:
-        print("[image_gen] 既无参考图 URL 通道也无 Ark，退回普通生图")
+        logger.info("[image_gen] 既无参考图 URL 通道也无 Ark，退回普通生图")
         return generate_images(prompts, backend, model, size)
 
     total   = len(prompts)

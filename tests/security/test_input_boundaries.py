@@ -297,22 +297,29 @@ def test_中转失败信息不含密钥且被截断到200字符(monkeypatch):
     assert FAKE_API_KEY not in message
 
 
-def test_生图失败日志不打印密钥(monkeypatch, capsys):
+def test_生图失败日志不打印密钥(monkeypatch, caplog):
     """
-    测试场景：Ark 生图返回 HTTP 500（AGENTS P1-6：日志用 print 而非 logging）。
-    验证点：`_call_ark` 返回 None 表示失败，打印的日志内容不含 Authorization 里的密钥。
-    预期结果：返回 None；stdout 中不出现 FAKE_API_KEY（打印用 print 属于既有债，不在本层修）。
+    测试场景：Ark 生图返回 HTTP 500（B-3 起日志走 logging，不再用 print）。
+    验证点：`_call_ark` 返回 None 表示失败，写入的日志内容不含 Authorization 里的密钥。
+    预期结果：返回 None；日志文本中能定位到 "Ark HTTP 500"，且不出现 FAKE_API_KEY。
+
+    说明（B-3，2027-01-02）：原用例读取 stdout（capsys），换成 logging 后 stdout 为空，
+    断言会变成"空字符串里没有密钥"这种空断言 —— 因此改为 caplog 读取真实日志记录，
+    断言强度保持不变（仍然要求既能定位到错误、又不得泄露密钥）。
     """
+    import logging
+
     import image_gen
 
     monkeypatch.setattr(image_gen, "ARK_API_KEY", FAKE_API_KEY)
     monkeypatch.setattr(image_gen.requests, "post", lambda url, **kwargs: _FakeResponse(500, {}, text="boom"))
 
-    assert image_gen._call_ark("红色皮质手提包") is None
+    with caplog.at_level(logging.WARNING, logger="image_gen"):
+        assert image_gen._call_ark("红色皮质手提包") is None
 
-    printed = capsys.readouterr().out
-    assert "Ark HTTP 500" in printed
-    assert FAKE_API_KEY not in printed, "日志打印了 api key"
+    logged = caplog.text
+    assert "Ark HTTP 500" in logged, f"未采集到生图失败日志，实际日志：{logged!r}"
+    assert FAKE_API_KEY not in logged, "日志打印了 api key"
 
 
 # ══════════════════════════════════════════════════════════════
