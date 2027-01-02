@@ -28,7 +28,7 @@
 | P7 L8 安全合规 | 硬编码密钥/`.env` 泄露/异常泄密/路径穿越/上传边界/静默吞异常 | **通过**（发现 3 项高危） | 22 条用例、零新依赖、1.93s；platform 路径穿越已由 ARCH 独立复现 |
 | P8 L7 性能基准 | 8 项基准 + `baseline.json` + 3.0/1.2 阈值门禁 | **通过** | `pytest -m perf` 0.76s；变异（插 `sleep(0.05)` → 1 failed）；默认 `pytest -q` 不受影响 |
 | P9 L5 E2E | 真实浏览器 + 真实 Streamlit 进程 3 个场景 | **通过** | `python3 -m pytest tests/e2e -m e2e` → **3 passed in 10.7s**，连跑 4 次稳定，零付费调用、零仓库污染 |
-| P10 收口 | 覆盖率门禁进 CI；AGENTS §7.1 改实测值；产出本清单 | **通过**（CI 首跑待推送后确认） | 按 YAML 原文整段复跑 **exit 0**，阈值抬高后 **exit 1/2**；YAML 用 Ruby psych 解析结构合法；见 §2 C-13 / §6 |
+| P10 收口 | 覆盖率门禁进 CI；AGENTS §7.1 改实测值；产出本清单 | **通过** | 本地按 YAML 原文整段复跑 **exit 0**（阈值抬高后 exit 1/2）；**CI 首跑 success**：[run 53246140601](https://github.com/zenglingni/product-ai-listing-agent/actions/runs/53246140601)（8 步全 success，≈98s） |
 
 > P9 遗留 1 项未确认事项（真实浏览器下「阶段一快捷加载」是否覆盖带 `on_change` 字段）：AppTest 两条路径均未复现，**不登记为缺陷**，标注"待复核"（见 §5）。
 
@@ -119,7 +119,8 @@ TOTAL                       1110     23    360      3    98%
    目标是"0 High"，实测 3 项**已复现**（越出 `MAPS_DIR`/`LISTINGS_DIR` 实写）。
    本阶段纪律为"只测不改业务代码"，故仅固化不修复；归属 AGENTS T5-3，修复后对应用例应保持红→绿。
 3. **P9 未确认事项**：真实浏览器下快捷加载是否覆盖 `on_change` 字段，需人工在浏览器复看一眼（无阻塞）。
-4. **CI 首跑未验证**：本次改动尚未提交/推送，GitHub Actions 上首次运行结果未采集。本地已按 YAML 原文逐条复跑且 exit 0，但计划中"CI 绿"这一退出条件需推送后确认（沿用 T1-4 做法：首跑通过后把 run 链接回填 §9.2）。
+4. **CI 首跑已确认**：run [53246140601](https://github.com/zenglingni/product-ai-listing-agent/actions/runs/53246140601)（commit `085fd78`）8 个步骤全 success，覆盖率门禁步骤 `Pytest + coverage gate` 通过，job 耗时 ≈98s → 计划中"CI 绿"这一退出条件已满足。
+   备注：C-7 口径变更的文档回填提交在本清单定稿之后，会再触发一次 CI；本次已验证的是"门禁步骤本身可跑通且不误伤"。
 
 ---
 
