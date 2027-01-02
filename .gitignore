@@ -20,6 +20,9 @@ coverage.xml
 .env.*
 !.env.example
 
+# 生命周期脚本的运行期产物（pid / 运行锁 / 工具日志 / Streamlit 日志）
+.run/
+
 # Runtime data and generated media
 output/
 images/

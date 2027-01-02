@@ -46,6 +46,12 @@ jobs:
       - name: Ruff
         run: ruff check .
 
+      - name: Shell script syntax check
+        # scripts/ 生命周期脚本与 tests/shell/ 测试套件只做语法检查（bash -n）：
+        # 真实 start/stop 会拉起 Streamlit 并占用端口，属于慢且带副作用的操作，
+        # 与 e2e 层同样不进快速 CI（需要时本地跑 bash tests/shell/test_lifecycle.sh）。
+        run: bash -n scripts/*.sh tests/shell/*.sh
+
       - name: Mypy
         run: mypy
 
