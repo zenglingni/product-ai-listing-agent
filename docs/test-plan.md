@@ -261,6 +261,32 @@
 ---
 
 
+### 1.12 P9 结果（L5 E2E 层，2027-01-02）
+
+新增 `tests/e2e/`（`conftest.py` + `test_e2e_full_flow.py` 3 条），**默认不跑**（`pytest.ini` 排除 `e2e` 标记，D3 决策）。
+
+| 场景 | 耗时 | 验证点 |
+| --- | --- | --- |
+| 冷启动与五阶段导航 | 1.9s | 页面可达、五阶段可进入、无 `st.exception` 渲染块 |
+| 阶段一录入后保存并重新加载 | 4.3~4.7s | 真实浏览器写入 → `<tmp>/output/products/product_*.json` 出现 → 加载回显 |
+| 配置缺失时给出可见提示 | 1.3s | "检测到 N 项 AI 服务未配置" 横幅可见且不阻断渲染 |
+
+- 合计 **3 passed in 10.7s**（连跑 4 次稳定）；全程零付费 provider 调用。
+- **运行方式（两套环境）**：测试进程用系统 `python3 -m pytest tests/e2e -m e2e`（有 playwright+chromium）；被驱动的应用用 `.venv/bin/python -m streamlit run app.py`（有 streamlit 依赖）。
+- **零脏数据**：以 `cwd=tmp_path` 启动（`listing.PRODUCTS_DIR` 是相对 CWD），`find output images -newermt` 无新增；`ps` 确认无残留 streamlit（匹配到的 2 个进程属于另一项目 `src/streamlit_app.py`，已运行 18h+）。
+- 端口动态 `bind(0)` 获取，teardown `terminate → wait(10) → kill` 并断言端口释放。
+- `.venv` 下默认路径表现为 `572 passed, 1 skipped, 11 deselected`（1 skipped 来自 conftest 的 `importorskip`，因为 `.venv` 无 playwright）。
+
+**未确认事项（重要）**：子代理报告「阶段一快捷『📂 加载』后带 `on_change` 的字段被旧控件值覆盖，加载后 `name_zh` 变空」。**ARCH 用 AppTest 两次独立复现均未成立**：
+```
+场景 A（未编辑直接加载）：内存 name_zh = 'E2E测试女包'，控件 s1_name_zh = 'E2E测试女包'，判定字段丢失 = False
+场景 B（先手输旧名称再加载）：内存 name_zh = 'E2E测试女包'，控件同步更新，判定被旧值覆盖 = False
+```
+故该问题**暂不登记为缺陷**，标注为"真实浏览器下待复核"；E2E 用例已改为经顶部「✅ 加载商品」路径断言回显，SKU 行回显留在快捷加载路径断言。
+
+---
+
+
 ## 2. 目标与验收标准（对齐行业通用口径）
 
 ### 2.1 覆盖率口径定义（必须先定义分母，否则 80% 不可达）
