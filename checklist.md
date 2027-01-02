@@ -1,0 +1,165 @@
+# 测试基线体系验收清单（P0–P10）
+
+> 文档类型：验收清单（Checklist）/ 测试基线单一事实来源
+> 依据：[docs/test-plan.md](docs/test-plan.md)（计划 + 各阶段实测记录）、[AGENTS.md](AGENTS.md)（硬规则 §0、指标 §7.1、技术债看板 §9.2）
+> 执行日期：2027-01-02 · 环境：macOS 26.6.2 arm64 / Python 3.12.12 / 10 核 / `.venv`
+> 结论口径：**通过 / 失败 / 未验证**。未验证项必须写明原因；**禁止用估算值替代实测值**。
+
+---
+
+## 0. 一句话结论
+
+八层测试基线（L1 单元 / L2 组件 / L3 集成 / L4 契约 / L5 E2E / L6 数据一致性 / L7 性能 / L8 安全）已全部建成并落入仓库，逻辑层覆盖率 **98%**、`app.py` **92%**，全量 **586** 条用例、默认路径 **33s**、10 连跑 **0 失败**；覆盖率门禁已进 CI。
+**未达标 2 项**：C-7 分层配比（按 P10 决策把契约层并入单元层后重算为 264 : 213 : 76 = **3.5 : 2.8 : 1**，仍低于 6 : 3 : 1）、C-11 安全高危项（锁定 3 项已复现高危缺陷，测试已固化但代码未修）。两项均已如实登记，未下调阈值，待人工决策（见 §5）。
+
+---
+
+## 1. 阶段结论（P0 → P10）
+
+| Phase | 内容 | 结论 | 证据（命令 → 关键输出） |
+| --- | --- | --- | --- |
+| P0 基线采集 | 装 `pytest-cov`/`coverage`，补 `pytest.ini`，采集分母 A/B 真实基线 | **通过** | `pytest -q --cov=… --cov-branch` → 分母 A 1110 stmts / 564 miss / 50%；`app.py` 25%；`pytest -q` 仍 158 passed |
+| P1 目录分层 | 11 个历史文件 `git mv` 到 `unit/ integration/ component/` | **通过** | 迁移前后均 **158 passed**；`compileall`/`ruff`/`mypy` 全绿 |
+| P2 L1 单元 | 补 `listing`/`prompt_pdd`/`ziduan`/`prompt`/`capture` 边界与异常分支 | **通过** | 分母 A 55% → **63%**；158 → **221 passed** |
+| P3 L4 契约 | 4 个契约文件 + 18 份脱敏样例（5 实测 / 13 代码假设，已标注） | **通过** | 221 → **322 passed**；`llm` 93%、`video_gen` 96%、`image_gen` 63%；变异验证（改样例 → 用例即刻红） |
+| P4 L3 集成 | 5 个集成文件（仅 mock 最外层 `requests`/`time`） | **通过** | 分母 A 72% → **98%**；322 → **429 passed**；连跑两次无 flaky |
+| P5 L2 组件 | 7 个 AppTest 文件（预置 `session_state` 命中各阶段分支） | **通过** | `app.py` 26% → **92%**；429 → **499 passed**；30.2s（≤120s） |
+| P6 L6 数据一致性 | 往返逐字段 diff、SKU 矩阵不变量、旧 schema 迁移矩阵 | **通过**（发现 8 项缺陷） | 499 → **550 passed**；8 项真实数据缺陷已用 `test_已知缺陷_*` 固化 |
+| P7 L8 安全合规 | 硬编码密钥/`.env` 泄露/异常泄密/路径穿越/上传边界/静默吞异常 | **通过**（发现 3 项高危） | 22 条用例、零新依赖、1.93s；platform 路径穿越已由 ARCH 独立复现 |
+| P8 L7 性能基准 | 8 项基准 + `baseline.json` + 3.0/1.2 阈值门禁 | **通过** | `pytest -m perf` 0.76s；变异（插 `sleep(0.05)` → 1 failed）；默认 `pytest -q` 不受影响 |
+| P9 L5 E2E | 真实浏览器 + 真实 Streamlit 进程 3 个场景 | **通过** | `python3 -m pytest tests/e2e -m e2e` → **3 passed in 10.7s**，连跑 4 次稳定，零付费调用、零仓库污染 |
+| P10 收口 | 覆盖率门禁进 CI；AGENTS §7.1 改实测值；产出本清单 | **通过**（CI 首跑待推送后确认） | 按 YAML 原文整段复跑 **exit 0**，阈值抬高后 **exit 1/2**；YAML 用 Ruby psych 解析结构合法；见 §2 C-13 / §6 |
+
+> P9 遗留 1 项未确认事项（真实浏览器下「阶段一快捷加载」是否覆盖带 `on_change` 字段）：AppTest 两条路径均未复现，**不登记为缺陷**，标注"待复核"（见 §5）。
+
+---
+
+## 2. 指标结论（C-1 ~ C-13）
+
+| ID | 指标 | 目标 | 实测 | 结论 |
+| --- | --- | --- | --- | --- |
+| C-1 | 逻辑层行覆盖（分母 A） | ≥ 80% | **98%**（1087/1110 行，23 行未覆盖） | **通过** |
+| C-2 | 逻辑层分支覆盖（分母 A） | ≥ 70% | **98%**（coverage 行+分支合并口径；360 分支中仅 3 个 partial） | **通过** |
+| C-3 | 核心模块行覆盖（`ziduan`/`listing`/`video_gen`/`config` 逐一） | ≥ 90% | `ziduan` 100% / `listing` 100% / `video_gen` 100% / `config` 100% | **通过** |
+| C-4 | UI 编排层行覆盖（`app.py`，AppTest 驱动） | ≥ 60% | **92%**（1293 stmts / 106 miss）；门禁同源分支口径 **90%** | **通过** |
+| C-5 | 关键路径分支必测 | 100% 分支 | `ziduan`/`listing`/`config`/`video_gen`/`image_gen` 的 partial branch 均为 **0** | **通过** |
+| C-6 | 用例总数 | ≥ 240 | **586**（默认 572 + perf 11 + e2e 3） | **通过** |
+| C-7 | 分层配比（单元 : 集成 : 组件/E2E） | ≥ 6 : 3 : 1 | **264 : 213 : 76 = 3.5 : 2.8 : 1**（口径按 P10 决策：单元 = `unit` 163 + `contract` 101；集成 = `integration` 162 + `data_consistency` 51；组件/E2E = `component` 73 + `e2e` 3） | **失败**（口径已统一，仍差 6:3:1，见 §5-1） |
+| C-8 | 全量执行时长（不含 E2E/perf） | ≤ 120s | **33.02s**（`time -p`：real 33.56s） | **通过** |
+| C-9 | Flaky 率（连续 10 次全量） | 0 失败 | **0 失败 / 10 次**（每次均 `572 passed, 1 skipped, 11 deselected`） | **通过** |
+| C-10 | 离线可执行性 | 无凭证/无网络时 100% 通过 | 把 `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY` 指向关闭端口 `127.0.0.1:9` 后仍 **572 passed**（35.54s） | **通过** |
+| C-11 | 安全扫描高危项 | 0 High | **3 High 已复现且被用例固化**（platform 参数路径穿越写穿 `MAPS_DIR`/`LISTINGS_DIR`、`..\..\` 反斜杠未中性化、300 字符类目名抛裸 `OSError`）；硬编码密钥 0 命中、`.env` 未入库、异常不泄密 | **失败**（见 §5-2） |
+| C-12 | 性能回归（p95/内存） | ≤ +20% 告警 | 8 项基准有 `baseline.json`（含 `recorded_at`/平台/Python/核数），阈值 `fail 3.0 / warn 1.2`；变异验证有效 | **通过** |
+| C-13 | 覆盖率门禁 | 进 CI 且本地可复现 | CI **单个 step** 内串行：`pytest --cov=… --cov=app --cov-branch --cov-report=` → `coverage report --include=<分母 A> --fail-under=80` → `--include=app.py --fail-under=60`；按 YAML 原文覆写路径复跑 **exit 0**，把阈值抬到 101 / 99 后分别 **exit 1 / exit 2**（见 §6） | **通过** |
+
+> 门禁环境兼容性：把 7 个 AI 密钥（`YUNWU_API_KEY`/`ARK_API_KEY`/`ZHIPU_API_KEY`/`COZE_TOKEN`/`PT_IMAGE_RELAY_URL`/`COZE_MIHE_KEY`/`COZE_WORKFLOW_VIDEO_ID`）全部置空以模拟 CI 无 `.env` 的环境，全量仍 **572 passed**，故门禁可直接在无凭证 CI 上执行。
+
+**覆盖率原始输出（分母 A，实测）**
+```
+Name                       Stmts   Miss Branch BrPart  Cover
+config.py                     19      0      8      0   100%
+coze_workflow.py             164     17     68      1    90%
+cozedaihuo.py                 90      5     36      1    94%
+image_gen.py                 227      0     72      0   100%
+listing.py                    53      0      6      0   100%
+llm.py                       139      1     40      1    99%
+platform_maps/capture.py      38      0     10      0   100%
+prompt.py                     37      0     22      0   100%
+prompt_pdd.py                119      0     30      0   100%
+prompt_video.py               20      0      2      0   100%
+video_gen.py                  90      0     24      0   100%
+ziduan.py                    114      0     42      0   100%
+TOTAL                       1110     23    360      3    98%
+```
+
+> 口径说明：分母 A 与 [docs/test-plan.md](docs/test-plan.md) §1.4/§1.7 保持一致（1110 stmts），
+> 即 P4 阶段实测时已把 `coze_workflow`/`cozedaihuo` 计入；`platform_maps/mapper.py`（零引用死代码）不计分。
+> 未覆盖的 23 行全部为 `python xxx.py` 脚本模式尾部（入口硬编码 Windows 路径，P2-5）与 1 行不可达 `raise last_error`。
+
+---
+
+## 3. 分层资产（八层落点）
+
+| 层 | 目录 | 测试文件 | conftest | 用例数 | 执行方式 |
+| --- | --- | --- | --- | --- | --- |
+| L1 单元 | `tests/unit/` | 6 | — | 163 | 默认 |
+| L2 组件 | `tests/component/` | 7 | 1 | 73 | 默认 |
+| L3 集成 | `tests/integration/` | 9 | 1 | 162 | 默认 |
+| L4 契约 | `tests/contract/` | 4 | — | 101 | 默认（样例 `tests/fixtures/` 18 份） |
+| L5 E2E | `tests/e2e/` | 1 | 1 | 3 | `-m e2e`（系统 `python3` + playwright） |
+| L6 数据一致性 | `tests/data_consistency/` | 3 | 1 | 51 | 默认 |
+| L7 性能 | `tests/perf/` | 1 | 1 | 11 | `-m perf`（默认排除） |
+| L8 安全 | `tests/security/` | 2 | — | 22 | 默认 |
+| **合计** | — | **33** | **5** | **586** | — |
+
+- 每层目录只放本层用例，**无混层**（对齐"每类测试独立对应专用测试文件"约束）。
+- 打桩纪律（grep 核验）：集成层 monkeypatch 目标只有 `requests`/`time`；组件层只替换 provider 边界与落盘目录（`llm`/`video_gen`/`image_gen`/`listing`/`cozedaihuo`/`capture`/`config`），**无任何 `setattr(app, …)`**。
+- 零污染（`find output images platform_maps -newermt`）：P5/P6/P9 各阶段实测无新增文件。
+
+---
+
+## 4. 本基线期间发现的问题
+
+| 编号 | 问题 | 处置 |
+| --- | --- | --- |
+| P1-12 | `export_product` 遇已上传 SKU 单图抛 `TypeError` | **已修复**（T1-1 发现 → 修复 → 103 passed 锁定） |
+| P6 × 8 | `load_product_base` 对显式 `null` 不宽容、`_sku_image_count` 未清理、空 SKU key 写入存档、双轴 `sku_code` 重复、库存类型漂移、`price` 不归一化、重复保存不幂等 | **已固化未修**（`test_已知缺陷_*`，待排期） |
+| P7 × 3 | `platform` 参数路径穿越（写穿目录）、反斜杠未中性化、超长类目名抛裸 `OSError` | **已固化未修**（T5-3 范围） |
+| P9 × 1 | 「阶段一快捷加载覆盖 `on_change` 字段」 | AppTest 两条路径未复现，**不登记为缺陷**，待真实浏览器复核 |
+
+---
+
+## 5. 未达标 / 待人工决策
+
+1. **C-7 分层配比未达标（264 : 213 : 76 = 3.5 : 2.8 : 1，目标 6 : 3 : 1）**
+   已按 2027-01-02 决策统一口径：**单元 = `unit` + `contract`**（契约层锁的是纯数据结构解析/序列化，不做跨模块串联、不落真实 I/O，性质同单元），**集成 = `integration` + `data_consistency`**，**组件/E2E = `component` + `e2e`**；用例一条未动。
+   统一口径后由 2.1 : 2.8 : 1 提升到 **3.5 : 2.8 : 1**，**仍低于 6 : 3 : 1**。按组件/E2E 76 条等比折算，达标还需单元层 **+192** 条（456）、集成层 **+15** 条（228）。
+   **未下调阈值**。剩余处置二选一，需再决策：(a) 按上述差额补单元层用例；(b) 走评审改写 C-7 目标并记录偏离理由（本仓库覆盖率已达 98%，配比属"投资结构"指标）。
+2. **C-11 高危项未清零（3 项）**
+   目标是"0 High"，实测 3 项**已复现**（越出 `MAPS_DIR`/`LISTINGS_DIR` 实写）。
+   本阶段纪律为"只测不改业务代码"，故仅固化不修复；归属 AGENTS T5-3，修复后对应用例应保持红→绿。
+3. **P9 未确认事项**：真实浏览器下快捷加载是否覆盖 `on_change` 字段，需人工在浏览器复看一眼（无阻塞）。
+4. **CI 首跑未验证**：本次改动尚未提交/推送，GitHub Actions 上首次运行结果未采集。本地已按 YAML 原文逐条复跑且 exit 0，但计划中"CI 绿"这一退出条件需推送后确认（沿用 T1-4 做法：首跑通过后把 run 链接回填 §9.2）。
+
+---
+
+## 6. 变更文件清单（P10）
+
+| 文件 | 变更 |
+| --- | --- |
+| `checklist.md` | 新增（本文件） |
+| `AGENTS.md` | §1.1 补覆盖率/性能/E2E 命令；§7.1 M-06/M-07 改实测值并新增 M-17 分层用例数；§9.2 补登 P8/P9/P10 |
+| `.github/workflows/ci.yml` | 原 `Pytest` 步骤合并为 `Pytest + coverage gate`（一次采集、两条 `coverage report` 卡阈值：逻辑层 ≥80%、`app.py` ≥60%） |
+| `docs/test-plan.md` | 新增 §1.13 P10 收口记录（实测值与结论） |
+
+**本地等价复现（与 CI 的 step 完全同款，已在本地整段跑通）**
+
+```bash
+python -m pytest -q \
+  --cov=ziduan --cov=listing --cov=config --cov=llm \
+  --cov=image_gen --cov=video_gen \
+  --cov=prompt --cov=prompt_pdd --cov=prompt_video \
+  --cov=platform_maps.capture --cov=coze_workflow --cov=cozedaihuo \
+  --cov=app --cov-branch --cov-report=
+python -m coverage report \
+  --include="ziduan.py,listing.py,config.py,llm.py,image_gen.py,video_gen.py,prompt.py,prompt_pdd.py,prompt_video.py,platform_maps/capture.py,coze_workflow.py,cozedaihuo.py" \
+  --fail-under=80
+python -m coverage report --include="app.py" --fail-under=60
+```
+
+> 说明：一次 `pytest` 同时采集逻辑层与 `app.py` 的覆盖率数据，再用两条 `coverage report` 分别卡阈值，
+> 避免同一套用例在 CI 里跑三遍（原 `Pytest` 步骤已合并进该 step）。本地复跑时把 `python` 换成 `.venv/bin/python`。
+
+**回滚**：本阶段只新增清单文件与 CI/文档配置，不触碰业务代码；回滚 = `git revert` 对应提交，测试用例与基线文件无需回退（它们只增加防线）。
+
+---
+
+## 7. 剩余风险
+
+| 风险 | 影响 | 缓解 |
+| --- | --- | --- |
+| 覆盖率门禁只覆盖逻辑层与 `app.py`，未覆盖 `platform_maps/mapper.py`（死代码） | 误以为全仓达标 | 已在 §2 口径中声明；T2-3 归档后自然消失 |
+| 组件层用 AppTest 驱动，与真实浏览器行为存在差异 | 真实交互缺陷漏检 | 由 L5 E2E 补位；P9 已抓出"快捷加载"疑点待复核 |
+| 契约层 18 份样例中 13 份为"代码假设"（无真实凭证） | provider 真实返回与假设不一致时仍可能漏 | 每份样例带 `_source` 标注；拿到真实响应后逐份替换 |
+| 性能基准随机器变化 | CI 上可能误报 | 阈值 3.0 倍才失败、1.2 倍只告警；`baseline.json` 含机器信息，换机器需 `--perf-record` 重录 |
+| E2E 依赖本机 playwright，未进 CI | 长期可能腐化 | D3 决策明确"本地/上线前跑"；CI 只跑 `-m "not e2e and not perf"` |

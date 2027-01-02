@@ -1,7 +1,7 @@
 # CI（T1-4）：只做校验，不做部署
 #
 # 触发：推到 main + 对任何 PR
-# 门槛（与 AGENTS §7.2 一致）：compileall → ruff → mypy → pytest
+# 门槛（与 AGENTS §7.2 一致）：compileall → ruff → mypy → pytest（含覆盖率门禁，P10 引入）
 # 依赖来源：requirements-dev.txt（运行时依赖 + pytest/ruff/mypy，均固定版本）
 #
 # 说明：不加 pip 缓存（按用户要求）；不使用任何 secrets，
@@ -49,5 +49,20 @@ jobs:
       - name: Mypy
         run: mypy
 
-      - name: Pytest
-        run: python -m pytest -q
+      - name: Pytest + coverage gate
+        # P10 收口：全量用例与覆盖率门禁合并为一次执行（避免同一套用例跑三遍）
+        # 口径与阈值见 checklist.md §2 与 docs/test-plan.md §2.1：
+        #   分母 A（逻辑层 12 个模块）行+分支合并 ≥ 80%（C-1/C-2）；
+        #   app.py 单独计分 ≥ 60%（C-4）。
+        # 阈值取计划目标值而非当前实测值（98% / 90%），避免门禁随基线漂移而变脆。
+        run: |
+          python -m pytest -q \
+            --cov=ziduan --cov=listing --cov=config --cov=llm \
+            --cov=image_gen --cov=video_gen \
+            --cov=prompt --cov=prompt_pdd --cov=prompt_video \
+            --cov=platform_maps.capture --cov=coze_workflow --cov=cozedaihuo \
+            --cov=app --cov-branch --cov-report=
+          python -m coverage report \
+            --include="ziduan.py,listing.py,config.py,llm.py,image_gen.py,video_gen.py,prompt.py,prompt_pdd.py,prompt_video.py,platform_maps/capture.py,coze_workflow.py,cozedaihuo.py" \
+            --fail-under=80
+          python -m coverage report --include="app.py" --fail-under=60

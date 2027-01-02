@@ -47,15 +47,32 @@ streamlit run app.py
 # 语法体检（当前基线：通过）
 python -m py_compile app.py
 
-# 测试（T1-1/T1-2 建立，当前基线：130 passed）
+# 测试（T1-1/T1-2 建立；P10 后当前基线：572 passed, 1 skipped, 11 deselected / 33s）
 .venv/bin/python -m pytest -q
+
+# 覆盖率门禁（P10 建立，与 CI 的 step 完全一致；阈值见 §7.1 M-06 与 checklist.md）
+# 一次采集（逻辑层分母 A 行+分支 + app.py），再用两条 coverage report 分别卡 80% / 60%
+.venv/bin/python -m pytest -q --cov=ziduan --cov=listing --cov=config --cov=llm \
+  --cov=image_gen --cov=video_gen --cov=prompt --cov=prompt_pdd --cov=prompt_video \
+  --cov=platform_maps.capture --cov=coze_workflow --cov=cozedaihuo \
+  --cov=app --cov-branch --cov-report=
+.venv/bin/python -m coverage report \
+  --include="ziduan.py,listing.py,config.py,llm.py,image_gen.py,video_gen.py,prompt.py,prompt_pdd.py,prompt_video.py,platform_maps/capture.py,coze_workflow.py,cozedaihuo.py" \
+  --fail-under=80
+.venv/bin/python -m coverage report --include="app.py" --fail-under=60
+
+# 性能基准（P8 建立，默认不出现在 pytest -q 中）
+.venv/bin/python -m pytest -m perf -q
+# 端到端（P9 建立，需系统 python3 的 playwright + chromium，默认跳过）
+python3 -m pytest tests/e2e -m e2e -q
 
 # 静态检查（T1-3 建立，当前基线：均通过）
 .venv/bin/ruff check .     # 配置见 ruff.toml（最小规则集 + 历史问题冻结）
 .venv/bin/mypy             # 配置见 mypy.ini（只查 ziduan.py / listing.py）
 
-# CI（T1-4）：push main / 任何 PR 自动跑上面四项，配置见 .github/workflows/ci.yml
+# CI（T1-4，P10 起含覆盖率门禁）：push main / 任何 PR 自动跑上面四项，配置见 .github/workflows/ci.yml
 # 本地等价复现：python -m compileall -q . -x '(\.venv|node_modules|output|images)' && ruff check . && mypy && pytest -q
+# （覆盖率门禁见上方"覆盖率门禁"命令；CI 里与 pytest 合并为同一个 step）
 
 # Remotion 模板
 cd re/my-video && npm install && npm run dev
@@ -361,8 +378,8 @@ PY
 | M-03 | 单文件规模 | 最大模块行数 | AST 统计 | 1,884 | ≤ 400 | ARCH |
 | M-04 | 重复实现 | 中转上传 / SSE 解析 / 视频工作流 份数 | 人工盘点 | **4 / 2 / 2** | 1 / 1 / 1 | INT |
 | M-05 | 代码卫生 | 未使用 import 数 / 纯 `pass` except 数 / `print` 数 | `ruff` + AST 脚本 | **13 / 9 / 59**（T1-3 实测：ruff 最小规则集存量 131 条已按文件冻结；F401 13 条中含 app.py 8 个未使用导入） | 0 / 0 / 0 | QA |
-| M-06 | 测试覆盖 | `pytest --cov`（`ziduan`/`listing`/`services`） | CI | **0** | ≥ 70% | QA |
-| M-07 | 测试数量 | `pytest --collect-only` 计数 | CI | **130**（阶段 0 为 37，T1-1 补至 103，T1-2 补至 130） | ≥ 40 | QA |
+| M-06 | 测试覆盖 | 分母 A（逻辑层，12 个模块）行+分支覆盖；`app.py` 单独计分 | `pytest --cov`（CI 门禁） | **分母 A 98%**（1087/1110 行，23 行未覆盖）/ **`app.py` 92%**（1293 行，106 未覆盖） | 分母 A ≥ 80%，`app.py` ≥ 60% | QA |
+| M-07 | 测试数量 | `pytest --collect-only` 计数 | CI | **586**（默认路径 572 passed + perf 11 + e2e 3；演进 158→221→322→429→499→550→586） | ≥ 40 | QA |
 | M-08 | Streamlit 兼容 | 已移除/弃用 API 调用点 | `grep` + 冒烟 | **0**（阶段 0 已修 3 处） | 0 | UI |
 | M-09 | 生图并发 | 单次生成最大并发线程 | 代码审计 + 运行时打点 | **无上限**（12 张 = 12 线程） | 可配置，默认 3–5 | PERF |
 | M-10 | UI 阻塞 | 单次交互脚本阻塞时长 | Streamlit rerun 计时 | 视频阶段最长 **≈600s**（理论值，`120×5s`） | 长任务 0 阻塞，全部后台化 | PERF |
@@ -372,6 +389,7 @@ PY
 | M-14 | 可定位性 | 失败任务能否凭 `job_id` 还原调用链 | 抽检 | **否**（仅 print） | 是 | PERF |
 | M-15 | 配置健壮性 | 缺 env 时的暴露时机 | 手工演练 | **启动即提示**（阶段 0 已实现非阻断提示 + 可读报错） | 启动即 fail-fast + 可读提示 | INT |
 | M-16 | 更新可复现 | 干净环境安装后一次启动成功 | CI / 手工 | **已验证**（干净 `.venv` + lock 安装 → 测试/渲染/启动全通过） | 是 | QA |
+| M-17 | 测试分层 | 八层目录各自用例数（C-7 统计口径：单元 = `unit`+`contract`，集成 = `integration`+`data_consistency`，组件/E2E = `component`+`e2e`） | `pytest --collect-only` 逐目录计数 | **单元 163 / 组件 73 / 集成 162 / 契约 101 / E2E 3 / 数据一致性 51 / 性能 11 / 安全 22**；按 C-7 口径 **264 : 213 : 76** | 每层独立目录、不混放；C-7 配比仍差 6 : 3 : 1 | QA |
 
 > `待采集` 表示当前无真实凭证与网络条件完成运行期测量（见 §8.2），**不得用估算值填入基线**。
 
@@ -478,6 +496,12 @@ PY
 | 2027-01-02 | **测试基线 P6（数据一致性层）发现 8 项真实数据缺陷，全部用 `tests/data_consistency/` 的 `test_已知缺陷_*` 锁定、尚未修复**：① `listing.load_product_base` 遇 `{"stage1": null}` / `sku_rows: null` 直接抛 `AttributeError`/`TypeError`，与 `load_product` 的"缺键补默认"行为不一致；② 它只 `pop("_image_count")`，漏 pop `_sku_image_count`，记录字段渗进内存态；③ `ziduan.load_product` 遇显式 `null` 子结构崩（缺键可恢复、`null` 不可恢复）；④ **BUG-5 影响面扩展**：无第二轴时空键 `"": ""` 会随 `save_listing` 一并写进上架存档 `sku_matrix`；⑤ 双轴展开后 4 行只有 2 个唯一 `sku_code`，破坏平台唯一编码要求；⑥ 库存类型漂移（存档 `int` → 上架存档 `库存` 非字符串）；⑦ `price=89`（int）经 `export_product` 仍为 `int`，与存档 schema 要求字符串冲突；⑧ 同一商品跨秒重复保存产生多份同名存档（仅同秒覆盖），不幂等。其中 ①⑦⑧ 已由 ARCH 独立复现确认（`AttributeError: 'NoneType' object has no attribute 'get'`、`price=89 int`、`product_..._110933.json` + `..._110934.json`） | QA/ARCH | 待修复 |
 
 | 2027-01-02 | **测试基线 P7（安全合规层）确认高危项：`platform` 参数路径穿越**。`platform_maps/capture.capture_fields_from_image(platform="../escaped")` 与 `listing.save_listing(platform="../escaped")` 会**实写穿出** `MAPS_DIR` / `LISTINGS_DIR`（ARCH 独立复现：落盘 `.../escaped/女包.json` 与 `.../escaped_未知类目_111709.json`）。另确认：`_category_to_filename("..\\..\\evil")` 未中性化反斜杠（Windows 下可穿越）；300 字符类目名不截断导致 `save_listing` 抛裸 `OSError`。其余结论：硬编码密钥零命中、`.env` 未入库、异常信息不泄露 key、类目名 `/` 与绝对路径已中性化（**合规**）；上传体积无上限（P3-2）、第三方无条件外传（P3-1）、`image_gen._upload_image` 静默返回 `None`（P1-6）为**已知缺口**；纯 `pass` 处理器 9 处按基线冻结、只减不增。全部用 `tests/security/` 的 22 条用例锁定 | QA/SEC | 待修复（T5-3） |
+
+| 2027-01-02 | **测试基线 P8（性能基准层）**：`tests/perf/` 8 项基准 + `baseline.json`（`--perf-record` 实跑生成，禁手写），阈值 `fail 3.0 / warn 1.2`；默认 `pytest -q` 排除 `-m perf`；变异验证（测量内插 `sleep(0.05)` → 1 failed） | QA/PERF | 已完成 |
+
+| 2027-01-02 | **测试基线 P9（端到端层）**：`tests/e2e/` 3 个场景（冷启动五阶段导航 / 阶段一保存后重新加载 / 配置缺失横幅），真实 Playwright + 真实 Streamlit，**3 passed in 10.7s**，连跑 4 次稳定，零付费调用、零仓库污染；默认 `pytest.ini` 排除 `-m e2e`（D3 决策：不进 CI）。遗留 1 项**未确认**（快捷加载是否覆盖 `on_change` 字段，AppTest 未复现，不登记为缺陷） | QA/ARCH | 已完成 |
+
+| 2027-01-02 | **测试基线 P10（收口）完成**：覆盖率门禁进 CI（单 step 完成 `pytest --cov=… --cov=app --cov-branch --cov-report=` → `coverage report --include=<分母A> --fail-under=80` → `--include=app.py --fail-under=60`，阈值取计划目标而非实测值）；实测 **分母 A 98%**（1110 stmts / 23 miss / 360 branch / 3 partial）、**`app.py` 92% 行**（带分支 90%）；用例 **586**（默认 572 passed / perf 11 / e2e 3）、默认路径 **33.02s**、**10 连跑 0 失败**、死代理下仍 572 passed（离线）；产出根目录 `checklist.md`，AGENTS §7.1 的 M-06/M-07 已改实测值并新增 M-17 分层用例数。**未达标 2 项未下调阈值**：C-7 分层配比（单元 163 : 集成 213 : 组件/E2E 76 = 2.1 : 2.8 : 1，目标 6 : 3 : 1）、C-11 安全高危项（3 项已复现并固化，待 T5-3 修复） | QA/ARCH | 已完成 |
 
 ### 9.3 接口契约变更记录
 
