@@ -7,6 +7,8 @@ from pathlib import Path
 from datetime import datetime
 import logging
 
+import config as _config
+
 # 统一日志（B-3，2027-01-02）：不再用 print 当日志，便于 CI 与运行时统一采集
 logger = logging.getLogger(__name__)
 
@@ -23,8 +25,12 @@ ZHIPU_VIDEO_MODEL = os.getenv("ZHIPU_VIDEO_MODEL", "cogvideox-flash")
 
 ASPECT_RATIO = "9:16"
 SIZE         = "720P"
-POLL_INTERVAL = 5
-POLL_TIMEOUT  = 120   # 次，共 10 分钟
+# C-2（T3-2，2027-01-02）：轮询参数改为从 config 读取默认值，不再硬编码。
+# 保留模块级同名变量是刻意设计：tests/component/conftest.py 用
+# `monkeypatch.setattr(video_gen, "POLL_INTERVAL", 0)` 关闭真实 sleep，
+# 而 poll_until_done 在调用时读全局，因此打桩仍然生效。
+POLL_INTERVAL = _config.VIDEO_POLL_INTERVAL
+POLL_TIMEOUT  = _config.VIDEO_POLL_TIMEOUT   # 次，默认 120 × 5s ≈ 10 分钟
 SAVE_DIR      = "./output/videos"
 
 HEADERS = {

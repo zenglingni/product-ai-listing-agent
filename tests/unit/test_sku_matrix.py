@@ -191,3 +191,24 @@ def test_新建SKU行的图片列表互不共享():
     b = make_sku_row("白色")
     a["images"].append(b"x")
     assert b["images"] == []
+
+# ── A-4 货号后缀编排（2027-01-02）────────────────────────────
+@pytest.mark.parametrize("base, axis2, expected", [
+    ("BAG-BLK", "S", "BAG-BLK-S"),      # 正常拼接
+    ("BAG-BLK", "", "BAG-BLK"),         # 第二轴为空：不产生尾随短横线
+    ("BAG-BLK", None, "BAG-BLK"),       # 第二轴缺失（旧数据）
+    ("", "S", ""),                      # 基码为空：不凭空造 "-S"
+    (None, "S", ""),                    # 基码缺失
+    ("  BAG-BLK  ", " S ", "BAG-BLK-S"),  # 两侧空白需 trim
+])
+def test_货号后缀编排的边界(base, axis2, expected):
+    """测试场景：A-4 的 `_compose_axis2_sku_code` 逐个边界。
+
+    验证点：只有"基码与第二轴都非空"时才拼接；其余情况保持基码或空串，
+             绝不产出 "BAG--S" / "BAG-" / "-S" 这类脏码。
+
+    预期结果：见参数表。
+    """
+    from ziduan import _compose_axis2_sku_code
+
+    assert _compose_axis2_sku_code(base, axis2) == expected

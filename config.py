@@ -13,6 +13,37 @@
 """
 import os
 
+
+def _env_int(name: str, default: int, minimum: int = 1) -> int:
+    """从环境变量读整数，非法值或越界值一律回落默认值（不抛异常、不影响启动）。
+
+    这里只做"能读到一个合理整数"的最低保证：AI 集成模块在 import 时取这些默认值，
+    若因为环境变量写成 "3 张" 之类就崩溃，会让整个应用起不来（与 config 模块
+    "非阻断"的设计边界保持一致）。
+
+    越界（如 IMAGE_CONCURRENCY=0）也回落默认而不是抬到下限：把 0 静默改成 1
+    会让"我配了 0"这种笔误变成另一种意料之外的行为，回落到默认更可预测。
+    """
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return value if value >= minimum else default
+
+
+# ── 并发与轮询参数（C-1 / C-2，2027-01-02）────────────────────
+# 生图并发上限：旧实现"每个 prompt 一条线程"，12 张详情图会同时打 12 条请求，
+# 极易触发 provider 限流与 429。默认 3 是保守值，可用 IMAGE_CONCURRENCY 覆盖。
+IMAGE_CONCURRENCY = _env_int("IMAGE_CONCURRENCY", 3)
+
+# 视频轮询：间隔（秒）与最大次数。默认仍为 5s × 120 次（≈10 分钟），
+# 与改造前完全一致；参数外置只是让长任务可被配置/在测试中缩短，不改变默认行为。
+VIDEO_POLL_INTERVAL = _env_int("VIDEO_POLL_INTERVAL", 5)
+VIDEO_POLL_TIMEOUT = _env_int("VIDEO_POLL_TIMEOUT", 120)
+
 # 功能分组 → 必需环境变量。键的顺序即展示顺序。
 FEATURES = {
     "AI 文案与识图": {

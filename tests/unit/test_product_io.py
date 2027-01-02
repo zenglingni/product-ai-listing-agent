@@ -535,3 +535,137 @@ def test_加载不存在的上架存档抛FileNotFoundError(tmp_path):
     """
     with pytest.raises(FileNotFoundError):
         listing.load_listing(str(tmp_path / "不存在.json"))
+
+
+# ── C-3 / T3-4：存档目录索引缓存（2027-01-02）──────────────────
+# 背景：list_products / list_listings 在 Streamlit 每次 rerun 都会跑，
+# 旧实现全量 json.loads，存档一多就是固定开销。这里锁定"未变更不重解析、
+# 变更必失效、删档要清理"三条语义。
+
+def _write_archive(directory: Path, name: str, product_name: str) -> Path:
+    """写一份最小可解析的商品存档，返回路径。"""
+    path = directory / name
+    path.write_text(
+        json.dumps({"stage1": {"name_zh": product_name}, "saved_at": "2027-01-02 10:00:00"},
+                   ensure_ascii=False),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_存档未变更时列表不重复解析(tmp_path, monkeypatch):
+    """测试场景：同一份存档连续列举两次。
+
+    验证点（C-3）：第二次必须命中缓存，不能再次 json.loads（这是 rerun 开销的来源）。
+
+    预期结果：两次结果相同，且 json.loads 只被调用 1 次。
+    """
+    monkeypatch.setattr(listing, "PRODUCTS_DIR", tmp_path)
+    listing.clear_index_cache()
+    _write_archive(tmp_path, "product_a.json", "A")
+
+    calls = {"n": 0}
+    real_loads = json.loads
+
+    def counting_loads(text, *args, **kwargs):
+        calls["n"] += 1
+        return real_loads(text, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", counting_loads)
+
+    first = listing.list_products()
+    second = listing.list_products()
+
+    assert first == second
+    assert calls["n"] == 1, f"未命中缓存，解析了 {calls['n']} 次"
+
+
+def test_存档被覆盖后缓存自动失效(tmp_path, monkeypatch):
+    """测试场景：同名存档被再次写回（模拟"同秒覆盖保存"，A-5 采纳的行为）。
+
+    验证点（C-3）：缓存键含 st_mtime_ns + st_size，写回后必须重新解析，
+             否则列表会显示旧数据（这正是缓存最容易引入的 bug）。
+
+    预期结果：第二次列举读到新名称。
+    """
+    monkeypatch.setattr(listing, "PRODUCTS_DIR", tmp_path)
+    listing.clear_index_cache()
+    path = _write_archive(tmp_path, "product_a.json", "旧名称")
+    assert listing.list_products()[0]["name"] == "旧名称"
+
+    path.write_text(
+        json.dumps({"stage1": {"name_zh": "新名称"}, "saved_at": "2027-01-02 10:00:01"},
+                   ensure_ascii=False),
+        encoding="utf-8",
+    )
+    assert listing.list_products()[0]["name"] == "新名称", "写回后仍读到旧内容，缓存未失效"
+
+
+def test_删档后缓存条目被清理(tmp_path, monkeypatch):
+    """测试场景：先列举（进缓存），再删除存档文件，再列举一次。
+
+    验证点（C-3）：被删文件的缓存条目必须被清掉，缓存不能随"删档/改名"无限增长。
+
+    预期结果：列表为空，且缓存里不再有该文件。
+    """
+    monkeypatch.setattr(listing, "PRODUCTS_DIR", tmp_path)
+    listing.clear_index_cache()
+    path = _write_archive(tmp_path, "product_a.json", "A")
+    listing.list_products()
+    assert str(path) in listing._JSON_CACHE
+
+    path.unlink()
+    assert listing.list_products() == []
+    assert str(path) not in listing._JSON_CACHE
+
+
+def test_清空缓存后强制重读磁盘(tmp_path, monkeypatch):
+    """测试场景：列举一次后调用 clear_index_cache()，再不修改文件直接列举。
+
+    验证点（C-3）：clear_index_cache 必须让下一次调用重新解析（测试与排障入口）。
+
+    预期结果：json.loads 被再次调用，结果不变。
+    """
+    monkeypatch.setattr(listing, "PRODUCTS_DIR", tmp_path)
+    listing.clear_index_cache()
+    _write_archive(tmp_path, "product_a.json", "A")
+    listing.list_products()
+
+    calls = {"n": 0}
+    real_loads = json.loads
+
+    def counting_loads(text, *args, **kwargs):
+        calls["n"] += 1
+        return real_loads(text, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", counting_loads)
+    listing.clear_index_cache()
+    assert listing.list_products()[0]["name"] == "A"
+    assert calls["n"] == 1, "清空缓存后未重新解析"
+
+
+def test_上架存档列表与商品列表共用缓存互不干扰(tmp_path, monkeypatch):
+    """测试场景：商品存档与上架存档各一份，交替列举两个列表。
+
+    验证点（C-3）：两者共用同一个缓存字典（键为完整路径），不能串味或互相清掉。
+
+    预期结果：两次列举各自返回自己的数据，且总解析次数为 2。
+    """
+    products_dir, listings_dir = tmp_path / "products", tmp_path / "listings"
+    products_dir.mkdir()
+    listings_dir.mkdir()
+    monkeypatch.setattr(listing, "PRODUCTS_DIR", products_dir)
+    monkeypatch.setattr(listing, "LISTINGS_DIR", listings_dir)
+    listing.clear_index_cache()
+    _write_archive(products_dir, "product_a.json", "商品A")
+    (listings_dir / "pdd_女包_20270102.json").write_text(
+        json.dumps({"product_name": "商品A", "platform": "pdd", "category": "女包",
+                    "saved_at": "2027-01-02 10:00:00"}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    assert [r["name"] for r in listing.list_products()] == ["商品A"]
+    assert [r["name"] for r in listing.list_listings()] == ["商品A"]
+    # 再各来一次：全部命中缓存
+    assert [r["name"] for r in listing.list_products()] == ["商品A"]
+    assert [r["name"] for r in listing.list_listings()] == ["商品A"]

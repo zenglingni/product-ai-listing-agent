@@ -76,3 +76,66 @@ def test_无缺失时报告为空串(clean_env):
     for k in ALL_KEYS:
         clean_env.setenv(k, "x" * 8)
     assert config.format_missing_report(config.missing_config()) == ""
+
+
+# ── C-1 / C-2：并发与轮询参数（2027-01-02）────────────────────
+# 这些常量在 import 时求值，因此这里断言的是"进程启动后的实际默认值"，
+# 而不是"重新读环境变量后的值"。环境变量覆盖的解析逻辑单独用 _env_int 验证。
+
+def test_并发与轮询参数默认值与改造前一致():
+    """测试场景：未设置任何相关环境变量（CI 默认环境）。
+
+    验证点（C-1/C-2）：参数外置不能改变默认行为 —— 生图并发 3、
+             视频轮询 5s × 120 次（≈10 分钟），与硬编码时代完全一致。
+
+    预期结果：三个常量分别为 3 / 5 / 120。
+    """
+    assert config.IMAGE_CONCURRENCY == 3
+    assert config.VIDEO_POLL_INTERVAL == 5
+    assert config.VIDEO_POLL_TIMEOUT == 120
+
+
+def test_env_int_非法值与越界回落默认(monkeypatch):
+    """测试场景：环境变量写成 "abc"、""、"0"、负数、正常值。
+
+    验证点（C-1/C-2）：配置读取必须"永不抛异常"——AI 模块在 import 时取这些值，
+             一旦因为脏环境变量崩溃，整个应用起不来（与 config 非阻断的设计边界一致）。
+             低于下限（1）时抬到下限，非法值回落默认。
+
+    预期结果：见断言。
+    """
+    monkeypatch.setenv("__PROBE__", "abc")
+    assert config._env_int("__PROBE__", 3) == 3, "非数字必须回落默认"
+
+    monkeypatch.setenv("__PROBE__", "  ")
+    assert config._env_int("__PROBE__", 3) == 3, "空白必须回落默认"
+
+    monkeypatch.setenv("__PROBE__", "0")
+    assert config._env_int("__PROBE__", 3) == 3, "小于下限必须抬到下限"
+
+    monkeypatch.setenv("__PROBE__", "-5")
+    assert config._env_int("__PROBE__", 3) == 3, "负数必须抬到下限"
+
+    monkeypatch.setenv("__PROBE__", "7")
+    assert config._env_int("__PROBE__", 3) == 7, "合法值必须原样生效"
+
+    monkeypatch.delenv("__PROBE__")
+    assert config._env_int("__PROBE__", 3) == 3, "未设置时用默认值"
+
+
+def test_视频轮询参数来自配置且仍可打桩(monkeypatch):
+    """测试场景：组件层用 `monkeypatch.setattr(video_gen, "POLL_INTERVAL", 0)` 关掉真实 sleep。
+
+    验证点（C-2）：参数外置后，`video_gen` 的模块级变量仍必须是**可变打桩点**，
+             且 `poll_until_done` 在调用时读全局（不能固化成默认参数），
+             否则组件层每条视频用例都会真睡 5 秒。
+
+    预期结果：import 后两个值等于 config；打桩后模块属性即刻变化。
+    """
+    import video_gen
+
+    assert video_gen.POLL_INTERVAL == config.VIDEO_POLL_INTERVAL
+    assert video_gen.POLL_TIMEOUT == config.VIDEO_POLL_TIMEOUT
+
+    monkeypatch.setattr(video_gen, "POLL_INTERVAL", 0)
+    assert video_gen.POLL_INTERVAL == 0

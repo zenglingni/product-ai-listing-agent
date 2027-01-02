@@ -17,6 +17,43 @@ LISTINGS_DIR = Path("./output/listings")
 PRODUCTS_DIR.mkdir(parents=True, exist_ok=True)
 LISTINGS_DIR.mkdir(parents=True, exist_ok=True)
 
+# ── 存档目录索引缓存（C-3 / T3-4，2027-01-02）────────────────────
+# `list_products` / `list_listings` 在 Streamlit 每次 rerun 都会执行一遍，
+# 旧实现每次都把目录下所有存档 JSON 全量 `json.loads` 一遍；存档一多，这一步
+# 就成了每次交互的固定开销（M-11 记录在案）。
+# 这里按「文件路径 → (mtime_ns, size) → 解析结果」做记忆化：文件没变就直接复用。
+# 之所以用 mtime_ns 而不是秒级 mtime：同秒覆盖保存（A-5 采纳的行为）也必须被识别为变更。
+_JSON_CACHE: dict[str, tuple[tuple[int, int], dict]] = {}
+
+
+def clear_index_cache() -> None:
+    """清空存档索引缓存（测试用，或需要强制重读磁盘时调用）。"""
+    _JSON_CACHE.clear()
+
+
+def _load_json_cached(path: Path) -> dict:
+    """读取并解析存档 JSON；文件未变化时直接命中缓存，不再解析。
+
+    缓存键包含 `st_mtime_ns` 与 `st_size`，因此任何写回（含同秒覆盖）都会失效，
+    不需要在 `save_*` 里手工清理缓存，也就不会出现"保存后列表还是旧数据"。
+    """
+    cache_key = str(path)
+    stat = path.stat()
+    fingerprint = (stat.st_mtime_ns, stat.st_size)
+    cached = _JSON_CACHE.get(cache_key)
+    if cached is not None and cached[0] == fingerprint:
+        return cached[1]
+    data = json.loads(path.read_text(encoding="utf-8"))
+    _JSON_CACHE[cache_key] = (fingerprint, data)
+    return data
+
+
+def _prune_cache(directory: Path, seen: set[str]) -> None:
+    """丢弃已不存在文件的缓存条目，避免缓存随"删档/改名"无限增长。"""
+    prefix = str(directory)
+    for key in [k for k in _JSON_CACHE if k.startswith(prefix) and k not in seen]:
+        del _JSON_CACHE[key]
+
 
 # ── 商品存档 ──────────────────────────────────────────────────
 
@@ -39,11 +76,16 @@ def save_product(product: dict) -> str:
 
 
 def list_products() -> list[dict]:
-    """列出所有商品存档，返回 [{name, path, saved_at}]。"""
+    """列出所有商品存档，返回 [{name, path, saved_at}]。
+
+    C-3：解析走 `_load_json_cached`，同一份未变更的存档在多次 rerun 之间只解析一次。
+    """
     result = []
+    seen: set[str] = set()
     for f in sorted(PRODUCTS_DIR.glob("product_*.json"), reverse=True):
+        seen.add(str(f))
         try:
-            d = json.loads(f.read_text(encoding="utf-8"))
+            d = _load_json_cached(f)
             result.append({
                 "name":     d.get("stage1", {}).get("name_zh", f.stem),
                 "path":     str(f),
@@ -53,6 +95,7 @@ def list_products() -> list[dict]:
             # B-4（2027-01-02）：原本是纯 pass，损坏/半截存档会被静默跳过，
             # 用户只会看到"存档少了一个"却无从排查。改为告警并保留原有"跳过"语义。
             logger.warning(f"跳过无法解析的商品存档 {f.name}: {e}")
+    _prune_cache(PRODUCTS_DIR, seen)
     return result
 
 
@@ -126,12 +169,17 @@ def save_listing(product: dict, s3: dict) -> str:
 
 
 def list_listings(platform: str = "") -> list[dict]:
-    """列出上架存档，可按平台筛选。"""
+    """列出上架存档，可按平台筛选。
+
+    C-3：与 `list_products` 共用同一份索引缓存（缓存键含文件路径，互不干扰）。
+    """
     result = []
+    seen: set[str] = set()
     pattern = f"{platform}_*.json" if platform else "*.json"
     for f in sorted(LISTINGS_DIR.glob(pattern), reverse=True):
+        seen.add(str(f))
         try:
-            d = json.loads(f.read_text(encoding="utf-8"))
+            d = _load_json_cached(f)
             result.append({
                 "name":     d.get("product_name", ""),
                 "platform": d.get("platform", ""),
@@ -142,6 +190,7 @@ def list_listings(platform: str = "") -> list[dict]:
         except Exception as e:
             # B-4（2027-01-02）：同上，上架存档解析失败必须留痕，不许静默吞掉。
             logger.warning(f"跳过无法解析的上架存档 {f.name}: {e}")
+    _prune_cache(LISTINGS_DIR, seen)
     return result
 
 

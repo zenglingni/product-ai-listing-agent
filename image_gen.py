@@ -7,6 +7,9 @@ import requests
 from pathlib import Path
 import uuid
 import logging
+from concurrent.futures import ThreadPoolExecutor
+
+import config as _config
 
 # 统一日志（B-3，2027-01-02）：不再用 print 当日志，便于 CI 与运行时统一采集
 logger = logging.getLogger(__name__)
@@ -29,6 +32,11 @@ ARK_IMAGE_MODEL  = os.getenv("ARK_IMAGE_MODEL", "doubao-seedream-5-5-261028")
 ARK_IMAGE_SIZE   = os.getenv("ARK_IMAGE_SIZE", "2K")
 
 os.makedirs(IMG_DIR, exist_ok=True)
+
+# C-1（T3-1，2027-01-02）：生图并发上限。默认取 config.IMAGE_CONCURRENCY（3）；
+# 作为模块级变量暴露是刻意的 —— 测试可 monkeypatch 成 1/2 来稳定验证并发上限，
+# 因此所有并发入口都必须在**调用时**读取它，不能在函数默认参数里固化。
+IMAGE_CONCURRENCY = _config.IMAGE_CONCURRENCY
 
 GPTIMAGE2_MODELS = ["gpt-image-2", "gpt-image-2-vip"]
 BANANA_MODELS = [
@@ -73,12 +81,12 @@ def _upload_refs(ref_paths: list[str], server_url: str) -> list[str]:
         with lock:
             urls[i] = url
 
-    threads = [
-        threading.Thread(target=worker, args=(i, p), daemon=True)
-        for i, p in enumerate(ref_paths) if p and os.path.exists(p)
-    ]
-    for t in threads: t.start()
-    for t in threads: t.join()
+    targets = [(i, p) for i, p in enumerate(ref_paths) if p and os.path.exists(p)]
+    if not targets:
+        return []
+    # C-1：参考图上传同样走线程池限流，避免一次上传 5~6 张时触发服务端限流
+    with ThreadPoolExecutor(max_workers=max(1, IMAGE_CONCURRENCY)) as pool:
+        list(pool.map(lambda args: worker(*args), targets))
     return [u for u in urls if u]
 
 
@@ -332,19 +340,15 @@ def generate_images(
     results = [None] * total
     q       = queue.Queue()
 
-    threads = [
-        threading.Thread(
-            target=_worker,
-            args=(i, p, model, size, q, None, backend),
-            daemon=True
-        )
-        for i, p in enumerate(prompts)
-    ]
-    for t in threads: t.start()
-    for _ in range(total):
-        item = q.get()
-        results[item["index"]] = item.get("url")
-    for t in threads: t.join()
+    # C-1（T3-1）：原实现"每个 prompt 一条线程"，12 张详情图会同时打 12 条请求，
+    # 极易触发 provider 限流/429。改用线程池把同时进行的请求压到 IMAGE_CONCURRENCY，
+    # 结果仍按 prompt 下标回填（results[item["index"]]），**输出顺序与输入顺序一致**。
+    with ThreadPoolExecutor(max_workers=max(1, IMAGE_CONCURRENCY)) as pool:
+        for i, p in enumerate(prompts):
+            pool.submit(_worker, i, p, model, size, q, None, backend)
+        for _ in range(total):
+            item = q.get()
+            results[item["index"]] = item.get("url")
     return results
 
 
@@ -385,17 +389,11 @@ def generate_shot_images(
     results = [None] * total
     q       = queue.Queue()
 
-    threads = [
-        threading.Thread(
-            target=_worker,
-            args=(i, p, model, size, q, ref_urls, backend, ref_paths),
-            daemon=True
-        )
-        for i, p in enumerate(prompts)
-    ]
-    for t in threads: t.start()
-    for _ in range(total):
-        item = q.get()
-        results[item["index"]] = item.get("url")
-    for t in threads: t.join()
+    # C-1：与 generate_images 同款限流（主图/详情图共用同一个上限）
+    with ThreadPoolExecutor(max_workers=max(1, IMAGE_CONCURRENCY)) as pool:
+        for i, p in enumerate(prompts):
+            pool.submit(_worker, i, p, model, size, q, ref_urls, backend, ref_paths)
+        for _ in range(total):
+            item = q.get()
+            results[item["index"]] = item.get("url")
     return results
