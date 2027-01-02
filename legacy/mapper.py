@@ -1,11 +1,13 @@
-# 平台映射器：把商品数据按字段映射为上架表单结构，并生成补全提示。
 """
-platform_maps/mapper.py
+legacy/mapper.py（原 platform_maps/mapper.py，2027-01-02 B-1 归档）
 ────────────────────────────────────────────────────────────
 把 product dict 按字段定义 mapping 成平台上架数据。
 
-用法：
-    from platform_maps.mapper import build_platform_output, get_missing_fields
+归档原因：全仓库无业务引用（AGENTS §2.2 P2-1 / §9.1 决策），sku_rows[] 分支为残缺实现。
+保留原因：tests/unit/test_platform_maps.py 仍校验其纯函数 _map_ship_time。
+
+用法（若需复活）：
+    from legacy.mapper import build_platform_output, get_missing_fields
     output = build_platform_output(product, "pdd", "女包")
     missing = get_missing_fields(output, "pdd", "女包")
 """

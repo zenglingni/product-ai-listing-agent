@@ -22,7 +22,7 @@ from platform_maps.capture import (
     list_available_maps,
     load_field_map,
 )
-from platform_maps.mapper import _map_ship_time
+from legacy.mapper import _map_ship_time
 
 
 # ── 类目 → 文件名 ─────────────────────────────────────────────

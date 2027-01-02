@@ -8,7 +8,9 @@
 # 未启用 E5（行宽）、W、I（导入排序）、以及 BLE/TRY/SIM/S 等扩展规则：
 # 它们会一次性引入数百条纯风格改动，与「只改该改的」冲突，留待 T2-5 统一处理。
 target-version = "py312"
-extend-exclude = ["re", "output", "images", ".venv"]
+# legacy/ 为 2027-01-02 B-1 归档目录（AGENTS §9.1 决策：移入不删除），不参与质量门禁；
+# 与 re/、output/、images/、.venv 一样排除在静态检查之外。
+extend-exclude = ["re", "output", "images", ".venv", "legacy"]
 
 [lint]
 select = ["E4", "E7", "E9", "F"]
@@ -23,13 +25,9 @@ select = ["E4", "E7", "E9", "F"]
 "prompt_pdd.py" = ["E701", "F541"]
 # 生图集成：E701 紧凑写法 —— T2-1 抽 services 层时消除
 "image_gen.py" = ["E701"]
-# 开发残留试验脚本（P2-1，T2-3 移入 legacy/ 后本行可删）
-"xj.py" = ["E701"]
-"grok.py" = []
-"yunwugpt2.py" = []
 # JSON 清洗用单字母变量 l（P1-7 修复时一并改名）
 "llm.py" = ["E741"]
 # 存档层未使用的 build_sku_matrix 导入（T2-3 删除）
 "listing.py" = ["F401"]
-# 全仓库无引用的死代码，T2-3 归档
-"platform_maps/mapper.py" = ["F401"]
+# 说明：原 xj.py / grok.py / yunwugpt2.py / platform_maps/mapper.py 的豁免项
+# 已于 2027-01-02（B-1）随文件归档到 legacy/ 而删除 —— 整目录已由 extend-exclude 覆盖。
