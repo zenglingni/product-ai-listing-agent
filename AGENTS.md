@@ -477,6 +477,8 @@ PY
 
 | 2027-01-02 | **测试基线 P6（数据一致性层）发现 8 项真实数据缺陷，全部用 `tests/data_consistency/` 的 `test_已知缺陷_*` 锁定、尚未修复**：① `listing.load_product_base` 遇 `{"stage1": null}` / `sku_rows: null` 直接抛 `AttributeError`/`TypeError`，与 `load_product` 的"缺键补默认"行为不一致；② 它只 `pop("_image_count")`，漏 pop `_sku_image_count`，记录字段渗进内存态；③ `ziduan.load_product` 遇显式 `null` 子结构崩（缺键可恢复、`null` 不可恢复）；④ **BUG-5 影响面扩展**：无第二轴时空键 `"": ""` 会随 `save_listing` 一并写进上架存档 `sku_matrix`；⑤ 双轴展开后 4 行只有 2 个唯一 `sku_code`，破坏平台唯一编码要求；⑥ 库存类型漂移（存档 `int` → 上架存档 `库存` 非字符串）；⑦ `price=89`（int）经 `export_product` 仍为 `int`，与存档 schema 要求字符串冲突；⑧ 同一商品跨秒重复保存产生多份同名存档（仅同秒覆盖），不幂等。其中 ①⑦⑧ 已由 ARCH 独立复现确认（`AttributeError: 'NoneType' object has no attribute 'get'`、`price=89 int`、`product_..._110933.json` + `..._110934.json`） | QA/ARCH | 待修复 |
 
+| 2027-01-02 | **测试基线 P7（安全合规层）确认高危项：`platform` 参数路径穿越**。`platform_maps/capture.capture_fields_from_image(platform="../escaped")` 与 `listing.save_listing(platform="../escaped")` 会**实写穿出** `MAPS_DIR` / `LISTINGS_DIR`（ARCH 独立复现：落盘 `.../escaped/女包.json` 与 `.../escaped_未知类目_111709.json`）。另确认：`_category_to_filename("..\\..\\evil")` 未中性化反斜杠（Windows 下可穿越）；300 字符类目名不截断导致 `save_listing` 抛裸 `OSError`。其余结论：硬编码密钥零命中、`.env` 未入库、异常信息不泄露 key、类目名 `/` 与绝对路径已中性化（**合规**）；上传体积无上限（P3-2）、第三方无条件外传（P3-1）、`image_gen._upload_image` 静默返回 `None`（P1-6）为**已知缺口**；纯 `pass` 处理器 9 处按基线冻结、只减不增。全部用 `tests/security/` 的 22 条用例锁定 | QA/SEC | 待修复（T5-3） |
+
 ### 9.3 接口契约变更记录
 
 | 日期 | 接口 | 变更 | 批准人 |

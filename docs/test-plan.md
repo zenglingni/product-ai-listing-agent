@@ -209,6 +209,34 @@
 
 ---
 
+### 1.10 P7 结果（L8 安全合规层，2027-01-02）
+
+新增 2 个文件、**22 条用例**（`tests/security/`），**零新依赖**（仅标准库 `ast`/`re`/`pathlib`/`subprocess`），单独执行 **1.93s**。
+
+| 类别 | 结论 | 证据 |
+| --- | --- | --- |
+| 硬编码密钥 | **合规** | 5 条规则扫 51 个 `.py`，命中 0；`SECRET_BASELINE` 为空（无存量可冻结），机制支持按"文件+行号"精确冻结，同文件其它行仍会被拦 |
+| `.env` 泄露 | **合规** | `.gitignore` 含 `.env` 与 `!.env.example`；`git ls-files` 中 `.env*` 仅 `.env.example` 且无凭据 |
+| 异常泄密 | **合规** | 401 HTTPError、中转 500、Ark 失败日志三处均不含 api key 明文 |
+| 类目名路径穿越 | **合规** | `../../evil`、`/etc/passwd` 被中性化为单段文件名 |
+| **platform 参数路径穿越** | **已锁定缺陷** | `platform="../escaped"` 使 `capture_fields_from_image` 与 `save_listing` 实写穿出 `MAPS_DIR`/`LISTINGS_DIR`（ARCH 已独立复现，见下） |
+| 反斜杠未中性化 | **已锁定缺陷** | `_category_to_filename("..\\..\\evil")` 原样返回，Windows 下 `parts` 含 `..` |
+| 超长类目名 | **已锁定缺口** | 300 字符类目不截断，`save_listing` 抛裸 `OSError`（P1-9 失败原因丢失） |
+| 上传体积 | **已知缺口** | `app.py` 6 处 `st.file_uploader` 均未传 `max_upload_size`；bytes 原样入 `session_state`（P3-2） |
+| 第三方外传 | **已知缺口** | 配了中转地址后实拍图无条件 `files=` 外传，仓库无开关（P3-1）；对照 `llm._upload_to_relay` 空地址抛可读 `RuntimeError`，而 `image_gen._upload_image` 静默返回 `None`（P1-6） |
+| 静默吞异常 | **按基线冻结** | 纯 `pass` 处理器实测 9 处（app 4、listing 2、coze_workflow 1、cozedaihuo 1、coze_zhutu 1），只减不增（M-05 目标 0） |
+
+- **扫描器反例验证**：注入含 `sk-XXXX…` 的假源码 → 命中 2 条规则；纯 `pass` 扫描器对假源码精确识别 `[3, 7]` 且不误报 `print(e)`/`raise`。证明扫描不是空转。
+- **ARCH 独立复现（platform 穿越）**：
+  ```
+  capture_fields_from_image(b"...", platform="../escaped", ...) → 落盘 .../p7-/escaped/女包.json（越出 MAPS_DIR）
+  save_listing(..., platform="../escaped") → 落盘 .../p7-/escaped_未知类目_111709.json（越出 LISTINGS_DIR）
+  ```
+  说明：验证脚本第一版判据写错（未 `resolve()` 且 LLM 打桩点错、误发一次真实请求），修正后结论如上。
+
+---
+
+
 ## 2. 目标与验收标准（对齐行业通用口径）
 
 ### 2.1 覆盖率口径定义（必须先定义分母，否则 80% 不可达）
