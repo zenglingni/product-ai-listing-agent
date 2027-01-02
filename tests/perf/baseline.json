@@ -1,0 +1,63 @@
+{
+  "meta": {
+    "recorded_at": "2027-01-02T11:24:30+08:00",
+    "platform": "macOS-26.6.2-arm64-arm-64bit",
+    "python": "3.12.12",
+    "cpu_count": 10,
+    "note": "由 `.venv/bin/python -m pytest -m perf --perf-record` 生成；禁止手写数值"
+  },
+  "threshold": {
+    "p95_ratio_fail": 3.0,
+    "p95_ratio_warn": 1.2,
+    "peak_ratio_fail": 3.0,
+    "peak_ratio_warn": 1.2
+  },
+  "metrics": {
+    "build_pdd_form_prompt": {
+      "p50_ms": 0.011245,
+      "p95_ms": 0.012789,
+      "inner": 100,
+      "repeat": 7
+    },
+    "build_sku_matrix": {
+      "p50_ms": 0.019915,
+      "p95_ms": 0.022633,
+      "inner": 100,
+      "repeat": 7
+    },
+    "build_sku_matrix_memory_peak": {
+      "peak_kb": 14.424,
+      "repeat": 3
+    },
+    "build_stage2_prompt": {
+      "p50_ms": 0.006758,
+      "p95_ms": 0.006894,
+      "inner": 200,
+      "repeat": 7
+    },
+    "build_xiangxitu_prompts": {
+      "p50_ms": 0.00583,
+      "p95_ms": 0.006194,
+      "inner": 300,
+      "repeat": 7
+    },
+    "export_product_load_product_roundtrip": {
+      "p50_ms": 0.896375,
+      "p95_ms": 0.994788,
+      "inner": 1,
+      "repeat": 7
+    },
+    "export_sku_rows": {
+      "p50_ms": 0.024757,
+      "p95_ms": 0.028368,
+      "inner": 100,
+      "repeat": 7
+    },
+    "load_product_200_sku": {
+      "p50_ms": 0.46375,
+      "p95_ms": 0.507804,
+      "inner": 1,
+      "repeat": 7
+    }
+  }
+}

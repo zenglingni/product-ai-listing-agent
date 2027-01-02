@@ -237,6 +237,30 @@
 ---
 
 
+### 1.11 P8 结果（L7 性能基准层，2027-01-02）
+
+新增 `tests/perf/`（`conftest.py` + `test_benchmark_core.py` 11 条 + `baseline.json`），`pytest -m perf` 单独 **0.76s**；默认 `pytest -q` 显示 `572 passed, 11 deselected`，**不进 CI 默认路径**。
+
+| 基准 | p50 (ms) | p95 (ms) |
+| --- | --- | --- |
+| `build_sku_matrix`（10×5=50 行） | 0.0199 | 0.0226 |
+| `export_sku_rows`（50 行） | 0.0248 | 0.0284 |
+| `export_product`+`load_product` 往返 | 0.896 | 0.995 |
+| `build_stage2_prompt` | 0.0068 | 0.0069 |
+| `build_pdd_form_prompt` | 0.0112 | 0.0128 |
+| `build_xiangxitu_prompts`（12 张） | 0.0058 | 0.0062 |
+| `load_product`（200 行） | 0.464 | 0.508 |
+| `build_sku_matrix` 内存峰值 | — | **14.4 KB** |
+
+- 阈值：`p95_ratio_fail=3.0` / `warn=1.2`（peak 同规则），对齐 C-12 的"≤+20% 告警"。
+- 基线 `baseline.json` 由 `--perf-record` 实跑生成，`meta` 含 `recorded_at` / 平台 / Python 3.12.12 / 10 核，并写明"禁止手写数值"。
+- 微秒级函数用 `inner=100~300` 批量化，避免 p95 被调度噪声主导。
+- **变异验证**：测量里插入 `time.sleep(0.05)` → `1 failed`（`p95 55.12 是基线的 2397 倍，超过 3.0 阈值`），已还原，`grep sleep tests/perf/` 仅剩注释。
+- **偏离说明（需知会）**：`pytest_addoption` 无法在 `tests/perf/conftest.py` 生效（该目录不在 `testpaths` 初始锚点，会报 `unrecognized arguments`），故在 `tests/conftest.py` 增加 **24 行**（docstring 说明 + 仅声明选项，无逻辑），逻辑仍全部在 `tests/perf/conftest.py`。
+
+---
+
+
 ## 2. 目标与验收标准（对齐行业通用口径）
 
 ### 2.1 覆盖率口径定义（必须先定义分母，否则 80% 不可达）
