@@ -51,15 +51,15 @@ python -m py_compile app.py
 .venv/bin/python -m pytest -q
 
 # 覆盖率门禁（P10 建立，与 CI 的 step 完全一致；阈值见 §7.1 M-06 与 checklist.md）
-# 一次采集（逻辑层分母 A 行+分支 + app.py），再用两条 coverage report 分别卡 80% / 60%
+# 2027-01-02（B-8）：表现层按 ui/ 拆分后，分母 B 由"仅 app.py"扩为"app.py + ui/*.py"
 .venv/bin/python -m pytest -q --cov=ziduan --cov=listing --cov=config --cov=llm \
   --cov=image_gen --cov=video_gen --cov=prompt --cov=prompt_pdd --cov=prompt_video \
   --cov=platform_maps.capture \
-  --cov=app --cov-branch --cov-report=
+  --cov=app --cov=ui --cov-branch --cov-report=
 .venv/bin/python -m coverage report \
   --include="ziduan.py,listing.py,config.py,llm.py,image_gen.py,video_gen.py,prompt.py,prompt_pdd.py,prompt_video.py,platform_maps/capture.py" \
   --fail-under=80
-.venv/bin/python -m coverage report --include="app.py" --fail-under=60
+.venv/bin/python -m coverage report --include="app.py,ui/*.py" --fail-under=60
 
 # 性能基准（P8 建立，默认不出现在 pytest -q 中）
 .venv/bin/python -m pytest -m perf -q
@@ -367,13 +367,13 @@ PY
 
 | ID | 指标 | 定义 | 采集方式 | 当前基线 | 目标 | 责任 |
 | --- | --- | --- | --- | --- | --- | --- |
-| M-01 | 主文件规模 | `app.py` 行数 | `wc -l` | **1,802** | ≤ 200（阶段 2 后） | UI |
-| M-02 | 单函数长度 | 最长函数行数 | AST 统计 | **363**（`render_stage1`） | ≤ 120 | UI |
-| M-03 | 单文件规模 | 最大模块行数 | AST 统计 | 1,802 | ≤ 400 | ARCH |
+| M-01 | 主文件规模 | `app.py` 行数 | `wc -l` | **29**（2027-01-02 B-8 收敛为入口） | ≤ 200 | UI | ✅ 达标 |
+| M-02 | 单函数长度 | 最长函数行数 | AST 统计 | **290**（`ui/pipeline.py:main`；拆分前为 `render_stage1` 363 行） | ≤ 120 | UI | ❌ 未达标（6 个函数 >120，见 §9.2） |
+| M-03 | 单文件规模 | 最大模块行数 | AST 统计 | **444**（`ui/stage1.py`；拆分前 app.py 1,802） | ≤ 400 | ARCH | ❌ 接近未达标（超 44 行） |
 | M-04 | 重复实现 | 中转上传 / SSE 解析 / 视频工作流 份数 | 人工盘点 | **2 / 0 / 0**（Coze 两份已删，原 4 / 2 / 2） | 1 / 1 / 1 | INT |
-| M-05 | 代码卫生 | 未使用 import 数 / 纯 `pass` except 数 / `print` 数 | `ruff` + AST 脚本 | **9 / 6 / 36**（2027-01-02 复测；原 13 / 9 / 59，Coze 删除后下降） | 0 / 0 / 0 | QA |
-| M-06 | 测试覆盖 | 分母 A（逻辑层，10 个模块）行+分支覆盖；`app.py` 单独计分 | `pytest --cov`（CI 门禁） | **分母 A 99%**（890 stmts / 2 miss + 266 branch / 2 partial）/ **`app.py` 89%**（1210 stmts / 110 未覆盖，分支 442/60 partial） | 分母 A ≥ 80%，`app.py` ≥ 60% | QA |
-| M-07 | 测试数量 | `pytest --collect-only` 计数 | CI | **546**（默认路径 532 passed + perf 11 + e2e 3；2027-01-02 删除 Coze 44 条，原 590） | ≥ 40 | QA |
+| M-05 | 代码卫生 | 未使用 import 数 / 纯 `pass` except 数 / `print` 数 | `ruff` + AST 脚本 | **0 / 0 / 6**（2027-01-02 B-3/B-4：纯 `pass` 5→0、`print` 36→6，剩余 6 处为 `llm.py` 的 `__main__` CLI 输出，非日志） | 0 / 0 / 0（业务路径） | QA | ✅ 达标 |
+| M-06 | 测试覆盖 | 分母 A（逻辑层，10 个模块）行+分支覆盖；分母 B（表现层 `app.py` + `ui/*.py`）单独计分 | `pytest --cov`（CI 门禁） | **分母 A 99%**（922 stmts / 3 miss + 284 branch / 3 partial）/ **分母 B 90%**（1280 stmts / 104 miss + 458 branch / 65 partial；拆分前 app.py 单文件 1,210 stmts / 89%） | 分母 A ≥ 80%，分母 B ≥ 60% | QA | ✅ 达标 |
+| M-07 | 测试数量 | `pytest --collect-only` 计数 | CI | **565**（默认路径 551 passed + perf 11 + e2e 3，e2e 需系统 `python3`；`.venv` 口径 562） | ≥ 40 | QA | ✅ 达标 |
 | M-08 | Streamlit 兼容 | 已移除/弃用 API 调用点 | `grep` + 冒烟 | **0**（阶段 0 已修 3 处） | 0 | UI |
 | M-09 | 生图并发 | 单次生成最大并发线程 | 代码审计 + 运行时打点 | **无上限**（12 张 = 12 线程） | 可配置，默认 3–5 | PERF |
 | M-10 | UI 阻塞 | 单次交互脚本阻塞时长 | Streamlit rerun 计时 | 视频阶段最长 **≈600s**（理论值，`120×5s`） | 长任务 0 阻塞，全部后台化 | PERF |
@@ -383,7 +383,7 @@ PY
 | M-14 | 可定位性 | 失败任务能否凭 `job_id` 还原调用链 | 抽检 | **否**（仅 print） | 是 | PERF |
 | M-15 | 配置健壮性 | 缺 env 时的暴露时机 | 手工演练 | **启动即提示**（阶段 0 已实现非阻断提示 + 可读报错） | 启动即 fail-fast + 可读提示 | INT |
 | M-16 | 更新可复现 | 干净环境安装后一次启动成功 | CI / 手工 | **已验证**（干净 `.venv` + lock 安装 → 测试/渲染/启动全通过） | 是 | QA |
-| M-17 | 测试分层 | 八层目录各自用例数（C-7 统计口径：单元 = `unit`+`contract`，集成 = `integration`+`data_consistency`，组件/E2E = `component`+`e2e`） | `pytest --collect-only` 逐目录计数 | **单元 155 / 组件 70 / 集成 130 / 契约 101 / E2E 3 / 数据一致性 52 / 性能 11 / 安全 24**；按 C-7 口径 **256 : 182 : 73**（2027-01-02 删除 Coze 44 条后复测） | 每层独立目录、不混放；C-7 配比仍差 6 : 3 : 1 | QA |
+| M-17 | 测试分层 | 八层目录各自用例数（C-7 统计口径：单元 = `unit`+`contract`，集成 = `integration`+`data_consistency`，组件/E2E = `component`+`e2e`） | `pytest --collect-only` 逐目录计数 | **单元 173 / 组件 70 / 集成 130 / 契约 101 / E2E 3 / 数据一致性 53 / 性能 11 / 安全 24**；按 C-7 口径 **274 : 183 : 73 = 3.8 : 2.5 : 1** | 每层独立目录、不混放；C-7 配比仍差 6 : 3 : 1 | QA | 部分达标（C-7 未达标，未下调阈值） |
 
 > `待采集` 表示当前无真实凭证与网络条件完成运行期测量（见 §8.2），**不得用估算值填入基线**。
 
