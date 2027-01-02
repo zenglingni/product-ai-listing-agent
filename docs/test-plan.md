@@ -121,6 +121,51 @@
 
 ---
 
+### 1.6 P3 结果（L4 契约层，2027-01-02）
+
+| 文件 | 用例数 | 锁定的契约 |
+| --- | --- | --- |
+| `tests/contract/test_contract_llm_responses.py` | 21 | OpenAI 兼容 `choices[0].message.content`、``` 围栏清洗、缺字段/`content=null`/顶层数组的降级行为、请求侧形态（纯字符串 / data URL 内联 / 超限压缩） |
+| `tests/contract/test_contract_image_providers.py` | 30 | Ark `data[0].url`/`b64_json`、grsai `code==0`+`data.id`+轮询 `status`/`results[0].url`/`failure_reason`、云雾 generations 与 edits 双分支 |
+| `tests/contract/test_contract_video_providers.py` | 30 | 智谱 `id`/`task_status`/`video_result[0].url`、云雾 `id`/`status`/`video_url`、`SUCCESS_STATUSES`/`FINAL_STATUSES`/`extract_video_url`、mp4 落盘 |
+| `tests/contract/test_contract_product_json.py` | 20 | `EMPTY_PRODUCT` 五层键位（硬编码）、导出态/内存态/存档态三种 SKU 行形态、`save_product`/`save_listing` 落盘 schema |
+
+- 脱敏样例 18 份（`tests/fixtures/`），全部带 `_source`：**5 份「实测脱敏」**（DeepSeek chat、Ark generations、智谱 generations + async-result）、**13 份「代码假设」**（grsai/云雾/FAIL 结构，docstring 已标"未验证（无真实凭证）"）。已核验样例中无真实域名与密钥。
+- 覆盖：`llm` 73%→**93%**、`video_gen` 74%→**96%**、`image_gen` 39%→**63%**、`listing`/`ziduan` 维持 100%。
+- 用例 221 → **322（+101）**；`ruff`/`mypy` 全绿；无 skip/xfail。
+- 变异验证：篡改 `llm_chat_completions.json` 的 content、删除智谱 SUCCESS 的 `video_result` 后对应用例即刻失败。
+- `image_gen` 剩余 82 行（`_upload_image`/`_upload_refs`/`_download`/`generate_images` 编排）属 L3 集成层职责，未在契约层硬凑。
+- **契约差异记录**（易误解点）：`export_product` **不做**库存整数化（保留 UI 字符串），归一化只发生在 `export_sku_rows` 存档链路，两者已用不同 schema 分别锁定。
+
+---
+
+### 1.7 P4 结果（L3 集成层，2027-01-02）
+
+新增 6 个文件（`tests/integration/`）：共享 `conftest.py`（假 HTTP 传输层：`FakeResp` 支持 `iter_lines`/`iter_content`、线程安全 `FakeHTTP` 按 URL 编排、未编排即 fail）+ 5 个测试文件。
+
+| 文件 | 用例 | 覆盖的集成语义 |
+| --- | --- | --- |
+| `test_image_gen_fallback_chain.py` | 29 | Ark→云雾→grsai 降级顺序、空 key 跳过、banana 分支、参考图内联 vs 公网 URL、多提示词独立落盘 |
+| `test_coze_workflow_sse.py` | 31 | SSE 多事件流、`done`/`error`、断流、`debug_url` 提取、图片/视频工作流差异 |
+| `test_llm_relay_and_vision.py` | 20 | 中转上传（空地址可读报错、失败、无 URL）、`_to_data_url` 内联、vision 双分支、压缩 |
+| `test_video_gen_two_providers.py` | 16 | 两 provider 提交/查询/下载串联、轮询超时、FAIL 分支 |
+| `test_flow_stage2_to_stage3.py` | 11 | `build_stage2_prompt` → fake LLM → 字段解析；`build_pdd_form_prompt` → stage3 表单，仅 mock 最外层 HTTP |
+
+| 模块 | P3 后 | P4 后 |
+| --- | --- | --- |
+| `image_gen.py` | 63% | **100%** |
+| `coze_workflow.py` | 26% | **90%** |
+| `cozedaihuo.py` | 15% | **94%** |
+| `llm.py` | 93% | **99%** |
+| `video_gen.py` | 96% | **100%** |
+| **分母 A 合计** | 72% | **98%**（1110 stmts / 23 miss / 360 branch / 3 partial） |
+
+- 用例 **322 → 429（+107）**；`ruff`/`mypy` 全绿；连跑两次均 429 passed，无 flaky。
+- **纪律验证（grep 实测）**：`tests/integration/` 内的 monkeypatch 目标只有 `requests` 与 `time`，**没有任何内部函数被打桩**；配置通过 `monkeypatch.setattr(<module>, "<CONST>", ...)` 注入（符合 import 期读 env 的现状）。
+- 剩余 23 行未覆盖的原因已逐条核实：`coze_workflow:340-372`、`cozedaihuo:150-160` 为 `python xxx.py` 脚本模式尾部（入口硬编码 Windows 路径，AGENTS P2-5）；`llm:161` 为循环后不可达的 `raise last_error`；另有 2 条 `collect()` 空列表分支弧。
+
+---
+
 ## 2. 目标与验收标准（对齐行业通用口径）
 
 ### 2.1 覆盖率口径定义（必须先定义分母，否则 80% 不可达）
