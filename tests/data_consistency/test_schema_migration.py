@@ -1,0 +1,366 @@
+"""L6 数据一致性：旧 schema 兼容性、类型漂移与读取宽松度。
+
+⚠️ 迁移机制尚不存在（重要）
+--------------------------
+本仓库目前**没有** `SCHEMA_VERSION`、**没有**迁移函数、**没有**存档版本号字段
+（那是 AGENTS §5 阶段 2 的 T2-4 重构，尚未批准，`docs/test-plan.md` §2.3 也把
+"旧 schema 可读"作为 L6 的 DoD 而非"已实现迁移"）。
+
+因此本文件**不伪造迁移函数**，只做两件事：
+1. 锁定当前"宽松读取"的真实行为——缺字段补默认值、多余字段原样保留、
+   显式 null 直接崩、缺 `stage1`/`stage2` 键直接崩；
+2. 用 `test_迁移机制尚不存在_...` 显式记录这项**能力缺失**：将来 T2-4 落地时
+   该用例会按预期失败，提醒把它改写成真正的迁移断言。
+
+缺陷约定：发现真实缺陷时用例以 `test_已知缺陷_` 开头，docstring 内引用 AGENTS 债项编号，
+断言写的是"缺陷现状"，不粉饰为预期行为。
+"""
+import json
+
+import pytest
+
+import listing
+import ziduan
+from ziduan import (
+    DEFAULT_STOCK,
+    build_sku_matrix,
+    empty_product,
+    export_product,
+    export_sku_rows,
+    load_product,
+)
+
+# 旧档里可能出现的"计数记录"字段（export_product 产出，存档链路不写）
+IMAGE_COUNT_KEY = "_image_count"
+SKU_IMAGE_COUNT_KEY = "_sku_image_count"
+
+
+# ══════════════════════════════════════════════
+# 一、能力缺失：没有版本号与迁移机制
+# ══════════════════════════════════════════════
+
+def test_迁移机制尚不存在_当前靠宽松合并而非版本迁移():
+    """测试场景：检查数据层是否具备 schema 版本号与迁移入口。
+
+    验证点：`ziduan` / `listing` 两个数据层模块都必须**没有** `SCHEMA_VERSION`
+             常量与任何 `migrate*` 函数——即"旧档可读"完全依赖 `load_product` 的
+             默认值合并（AGENTS T2-4 尚未批准）。
+
+    预期结果：三项断言全部成立（能力缺失，不是功能正确）。将来 T2-4 落地后本用例
+             会失败，届时应改写为"旧版本号 → 新结构"的迁移断言。
+    """
+    assert not hasattr(ziduan, "SCHEMA_VERSION"), "T2-4 已落地？请改写本用例为迁移断言"
+    assert not hasattr(listing, "SCHEMA_VERSION")
+    assert not [name for name in dir(ziduan) if name.lower().startswith("migrat")]
+    assert not [name for name in dir(listing) if name.lower().startswith("migrat")]
+
+
+# ══════════════════════════════════════════════
+# 二、旧存档兼容：缺字段 / 多余字段 / 键位置
+# ══════════════════════════════════════════════
+
+def test_load_product_旧档缺图片计数记录也能读并补默认值():
+    """测试场景：手工/更早期存档的 SKU 行只有 4 个业务字段（无 sku_image / composite）。
+
+    验证点：`load_product` 必须补齐 `images=[]` 与 `sku_image=None`，
+             且不因为有字段缺失而抛异常；`composite` 因合并策略保留"缺失"状态。
+
+    预期结果：行键集合 == {color, sku_code, price, stock, images, sku_image}，不崩。
+    """
+    payload = json.dumps({
+        "stage1": {"name_zh": "旧档", "sku_rows": [
+            {"color": "黑色", "sku_code": "BAG-BLK", "price": "89", "stock": "12"},
+        ]},
+    }, ensure_ascii=False)
+
+    row = load_product(payload)["stage1"]["sku_rows"][0]
+
+    assert set(row) == {"color", "sku_code", "price", "stock", "images", "sku_image"}
+    assert (row["images"], row["sku_image"]) == ([], None)
+    assert (row["color"], row["price"], row["stock"]) == ("黑色", "89", "12")
+
+
+def test_load_product_旧档含未知多余键时原样保留():
+    """测试场景：存档里混入本仓库不认识的键（stage1.unknown_key、顶层 stage9）。
+
+    验证点：当前是"宽松读取"——未知键既不校验也不丢弃，一路带进内存态。
+             这与"没有 schema 校验"是同一件事，锁定它是为了将来加校验时能被发现。
+
+    预期结果：`unknown_key` 与 `stage9` 都出现在恢复结果里。
+    """
+    payload = json.dumps({
+        "stage1": {"sku_rows": [], "unknown_key": "x"},
+        "stage9": {"future": True},
+    }, ensure_ascii=False)
+
+    loaded = load_product(payload)
+
+    assert loaded["stage1"]["unknown_key"] == "x"
+    assert loaded["stage9"] == {"future": True}
+
+
+def test_load_product_旧档缺pdd键时补默认结构():
+    """测试场景：旧档的 stage3 只有 platform，还没有 pdd 子结构（早期版本写的档）。
+
+    验证点：`pdd` 必须按 EMPTY_PRODUCT 补齐，包括 5 个 attrs 键，
+             否则阶段三读 `pdd["attrs"]` 会 KeyError。
+
+    预期结果：pdd 键集合 == EMPTY_PRODUCT 的 9 键，attrs 5 键全为空串，
+             form_generated 为 False。
+    """
+    loaded = load_product(json.dumps({"stage3": {"platform": "pdd"}}))
+
+    assert set(loaded["stage3"]["pdd"]) == set(ziduan.EMPTY_PRODUCT["stage3"]["pdd"])
+    assert loaded["stage3"]["pdd"]["attrs"] == ziduan.EMPTY_PRODUCT["stage3"]["pdd"]["attrs"]
+    assert loaded["stage3"]["pdd"]["form_generated"] is False
+
+
+def test_load_product_pdd键顺序不同或字段不全时按字段合并():
+    """测试场景：旧档把 `pdd` 写在 `platform` 之前，且 `pdd` 里只有 title 一个字段。
+
+    验证点：JSON 对象键序无语义，`pdd` 必须被读到；缺失子键仍保留默认值，
+             不能因为 `pdd` 只给了 1 个字段就把 attrs/filled_form 整体丢掉。
+
+    预期结果：pdd["title"] == "旧标题"、attrs 5 键仍在、filled_form == {}。
+    """
+    text = '{"stage3": {"pdd": {"title": "旧标题"}, "platform": "pdd"}}'
+
+    pdd = load_product(text)["stage3"]["pdd"]
+
+    assert pdd["title"] == "旧标题"
+    assert set(pdd["attrs"]) == {"风格", "闭合方式", "适用场景", "流行元素", "内里材质"}
+    assert pdd["filled_form"] == {}
+
+
+def test_load_product_旧档只有stage1时其余四个stage补默认值():
+    """测试场景：极早期存档只写了 stage1。
+
+    验证点：stage2~stage5 必须按 EMPTY_PRODUCT 补齐，使下游 UI 每个阶段都能直接渲染。
+
+    预期结果：顶层键集合等于 EMPTY_PRODUCT；stage4 的 ratio 默认 "3:4"；
+             stage5 的 video_status 默认 "idle"。
+    """
+    loaded = load_product(json.dumps({"stage1": {"name_zh": "只有阶段一"}}))
+
+    assert set(loaded) == set(ziduan.EMPTY_PRODUCT)
+    assert loaded["stage1"]["name_zh"] == "只有阶段一"
+    assert loaded["stage4"]["ratio"] == "3:4"
+    assert loaded["stage5"]["video_status"] == "idle"
+    assert loaded["stage3"]["platform"] == ""
+
+
+def test_旧档缺composite时回存会补空串而不是继续缺键(archive_dirs, clock, read_json):
+    """测试场景：旧档 SKU 行没有 `composite` 键，读回后不做任何修改直接再保存。
+
+    验证点：存档链路的 `export_sku_rows` 用 `.get(..., "")` 兜底，
+             因此"缺失"在下次保存时被规范化为空串——这是唯一的自愈点。
+
+    预期结果：首次旧档行键集合无 composite；回存后行里 composite == ""，
+             且货号/价格/库存保持原值（stock 已归一化为整数 12）。
+    """
+    products, _ = archive_dirs
+    legacy = products / "product_legacy_20260101_000000.json"
+    legacy.write_text(json.dumps({
+        "saved_at": "2026-01-01 00:00:00",
+        "stage1": {"name_zh": "旧档", "sku_rows": [
+            {"color": "黑色", "sku_code": "BAG-BLK", "price": "89", "stock": "12"},
+        ]},
+        "stage2": {},
+    }, ensure_ascii=False), encoding="utf-8")
+
+    loaded = listing.load_product_base(str(legacy))
+    assert "composite" not in loaded["stage1"]["sku_rows"][0]
+
+    clock.step = 1
+    resaved = read_json(listing.save_product(loaded))["stage1"]["sku_rows"][0]
+
+    assert resaved == {"color": "黑色", "sku_code": "BAG-BLK", "price": "89",
+                       "stock": 12, "composite": ""}, "缺失字段在回存时被规范化为空串"
+
+
+# ══════════════════════════════════════════════
+# 三、已知缺陷：读取器对残缺存档不宽容
+# ══════════════════════════════════════════════
+
+@pytest.mark.parametrize("payload, exc_type", [
+    ({}, KeyError),
+    ({"saved_at": "t", "stage1": {"sku_rows": []}}, KeyError),
+    ({"saved_at": "t", "stage1": None, "stage2": {}}, AttributeError),
+    ({"saved_at": "t", "stage1": {"sku_rows": []}, "stage2": None}, TypeError),
+    ({"saved_at": "t", "stage1": {"sku_rows": None}, "stage2": {}}, TypeError),
+])
+def test_已知缺陷_load_product_base遇旧档残缺结构直接崩溃(write_json, payload, exc_type):
+    """测试场景：`listing.load_product_base` 读取 5 种残缺存档（空对象 / 缺 stage2 /
+                 stage1 为 null / stage2 为 null / sku_rows 为 null）。
+
+    验证点：**缺陷记录**——`load_product_base` 直接下标取 `data["stage1"]`、
+             `data["stage2"]` 并对 `sku_rows` 做 for 迭代，不做任何类型/存在性兜底，
+             与 `ziduan.load_product`（缺键会补默认值）的宽容度**不一致**。
+             影响：手工编辑/中断写坏的存档会让"恢复旧档"按钮直接抛栈，
+             用户看到的不是可读提示（AGENTS P1-10 存档链路信息有损、T2-4 无迁移机制）。
+
+    预期结果：逐例抛出表中的异常类型（现状，不是期望行为）。
+    """
+    path = write_json("product_broken.json", payload)
+
+    with pytest.raises(exc_type):
+        listing.load_product_base(path)
+
+
+@pytest.mark.parametrize("payload", [
+    {"stage1": None},
+    {"stage2": None},
+    ({"stage1": {"sku_rows": []}, "stage2": None}),
+    {"stage1": {"sku_rows": None}},
+])
+def test_已知缺陷_load_product遇显式null子结构同样崩溃(payload):
+    """测试场景：`ziduan.load_product` 读 4 种把子结构显式写成 null 的存档。
+
+    验证点：**缺陷记录**——合并函数只处理"键不存在"，把 `null` 当成正常值覆盖进去，
+             随后对 None 做下标/赋值/迭代即抛 TypeError。
+             即"缺键"可恢复、"显式 null"不可恢复，两种残缺表现不一致。
+
+    预期结果：均抛 TypeError（现状，不是期望行为）。
+    """
+    with pytest.raises(TypeError):
+        load_product(json.dumps(payload))
+
+
+def test_已知缺陷_load_product_base残留_sku_image_count记录字段(write_json):
+    """测试场景：存档的 SKU 行同时带 `_image_count` 与 `_sku_image_count` 两个计数记录。
+
+    验证点：**缺陷记录**——`load_product_base` 只 pop 了 `_image_count`，
+             漏掉 `_sku_image_count`，于是该记录字段漏进内存态并被后续保存/导出带着走；
+             而 `ziduan.load_product` 两个都 pop。两个读取器对同一份存档产出不一致的行形态。
+
+    预期结果：load_product_base 的结果里 `_image_count` 已清、`_sku_image_count` 仍为 1；
+             对照 load_product 两者都被清掉（现状，不是期望行为）。
+    """
+    path = write_json("product_counted.json", {
+        "saved_at": "2027-01-02 10:00:00",
+        "stage1": {"name_zh": "带计数", "sku_rows": [
+            {"color": "黑色", "sku_code": "BAG-BLK", "price": "89", "stock": 12,
+             "composite": "", IMAGE_COUNT_KEY: 3, SKU_IMAGE_COUNT_KEY: 1},
+        ]},
+        "stage2": {},
+    })
+
+    base_row = listing.load_product_base(path)["stage1"]["sku_rows"][0]
+    assert IMAGE_COUNT_KEY not in base_row
+    assert base_row[SKU_IMAGE_COUNT_KEY] == 1, "缺陷：load_product_base 残留计数记录字段"
+
+    exported_row = load_product(export_product({
+        **empty_product(), "stage1": {"sku_rows": [dict(base_row)]},
+    }))["stage1"]["sku_rows"][0]
+    assert IMAGE_COUNT_KEY not in exported_row and SKU_IMAGE_COUNT_KEY not in exported_row, \
+        "对照：ziduan.load_product 会把两个计数记录都清掉"
+
+
+# ══════════════════════════════════════════════
+# 四、类型漂移的归一化结果
+# ══════════════════════════════════════════════
+
+@pytest.mark.parametrize("stock, expected", [
+    ("9999.0", 9999),
+    (" ", 9999),
+    (None, 9999),
+    ("abc", 9999),
+    (12.7, 12),
+    pytest.param(float("nan"), 9999, id="nan"),
+])
+def test_类型漂移_库存脏值经存档链路归一化为具体整数(archive_dirs, clock, read_json, stock, expected):
+    """测试场景：SKU 行库存写成 "9999.0" / 纯空格 / None / "abc" / 12.7 / NaN 六种脏值。
+
+    验证点：`export_sku_rows` 的归一化必须在真实保存链路上生效且永不抛异常；
+             小数取整数部分、空值与不可解析值回落 DEFAULT_STOCK。
+
+    预期结果：落盘值为 9999 / 9999 / 9999 / 9999 / 12 / 9999，且类型是 int。
+    """
+    product = empty_product()
+    product["stage1"]["name_zh"] = "脏库存"
+    product["stage1"]["sku_rows"] = [
+        {"color": "黑色", "sku_image": None, "images": [], "composite": "",
+         "sku_code": "BAG-BLK", "price": "89", "stock": stock},
+    ]
+
+    disk = read_json(listing.save_product(product))["stage1"]["sku_rows"][0]
+
+    assert disk["stock"] == expected
+    assert type(disk["stock"]) is int
+    assert DEFAULT_STOCK == 9999
+
+
+def test_已知缺陷_价格为数字时存档落盘仍为数字():
+    """测试场景：SKU 行的价格被写成数字 89（AI 或手工 JSON 编辑常见形态）。
+
+    验证点：**缺陷记录（L6 新发现，AGENTS 暂无编号，建议登记）**——
+             存档链路只归一化库存，价格原样透传，于是落盘 `price` 是 int。
+             而存档契约（`tests/contract/test_contract_product_json.py::ARCHIVE_SCHEMA`、
+             `LISTING_SCHEMA`）要求 `price`/`单买价` 为字符串，类型契约在此被打破；
+             下游 `build_sku_matrix` 会把它算出的 `price` 继续以 int 传给平台表单。
+
+    预期结果：落盘 price 类型是 int 且等于 89；矩阵态 price 也是 int（现状，不是期望行为）。
+    """
+    product = empty_product()
+    product["stage1"]["sku_rows"] = [
+        {"color": "黑色", "sku_image": None, "images": [], "composite": "",
+         "sku_code": "BAG-BLK", "price": 89, "stock": "12"},
+    ]
+
+    # 存档形态
+    archive_row = export_sku_rows(product["stage1"]["sku_rows"])[0]
+    assert archive_row["price"] == 89
+    assert type(archive_row["price"]) is int, "缺陷：价格未归一化为字符串，违反存档 schema"
+
+    # 矩阵形态
+    matrix_row = build_sku_matrix(product["stage1"])[0]
+    assert matrix_row["price"] == 89 and type(matrix_row["price"]) is int
+    assert matrix_row["pin_price"] == "88.0", "拼单价计算走 float 分支，结果仍是字符串"
+
+
+def test_类型漂移_空sku_rows在所有形态下都是空列表(archive_dirs, clock, read_json):
+    """测试场景：用户建好商品但一个 SKU 行都没填（sku_rows == []）。
+
+    验证点：空列表在 内存态 → 存档态 → 读回 → 矩阵 → 导出/恢复 五个环节都必须保持空列表，
+             不得变成 None，也不得凭空补出一行默认 SKU。
+
+    预期结果：五处结果均为 []。
+    """
+    product = empty_product()
+    product["stage1"]["name_zh"] = "空 SKU"
+
+    path = listing.save_product(product)
+    clock.step = 1
+    loaded = listing.load_product_base(path)
+    # 与 app.py 的"加载商品"一致：只把 stage1/stage2 合并回完整 product（保留 stage3~5）
+    merged = empty_product()
+    merged["stage1"] = loaded["stage1"]
+    merged["stage2"] = loaded["stage2"]
+
+    assert product["stage1"]["sku_rows"] == []
+    assert read_json(path)["stage1"]["sku_rows"] == []
+    assert loaded["stage1"]["sku_rows"] == []
+    assert build_sku_matrix(loaded["stage1"]) == []
+    assert load_product(export_product(merged))["stage1"]["sku_rows"] == []
+
+
+def test_旧档缺sku_axis2_values键时矩阵退化为单轴():
+    """测试场景：更早期存档的 stage1 没有 `sku_axis2_values` 键（该键是后加的）。
+
+    验证点：`build_sku_matrix` 用 `.get` 取轴2取值，缺键必须退化为单轴而不是 KeyError；
+             否则所有旧档进入阶段三都会崩。
+
+    预期结果：矩阵行数 == SKU 行数 == 2，每行 axis2 为空串。
+    """
+    legacy_s1 = {
+        "sku_rows": [
+            {"color": "黑色", "sku_code": "BAG-BLK", "price": "89", "stock": "12"},
+            {"color": "白色", "sku_code": "BAG-WHT", "price": "99", "stock": "12"},
+        ],
+    }
+
+    matrix = build_sku_matrix(legacy_s1)
+
+    assert len(matrix) == 2
+    assert [m["axis2"] for m in matrix] == ["", ""]
+    assert [m["sku_code"] for m in matrix] == ["BAG-BLK", "BAG-WHT"]

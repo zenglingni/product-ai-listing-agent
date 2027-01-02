@@ -185,6 +185,30 @@
 ---
 
 
+### 1.9 P6 结果（L6 数据一致性层，2027-01-02）
+
+新增 4 个文件（`tests/data_consistency/`）：共享 `conftest.py`（目录重定向、递归字段 diff、可控时钟、阶段三 AppTest）+ 3 个测试文件，共 **51 条用例**。
+
+| 文件 | 用例 | 覆盖的不变量 |
+| --- | --- | --- |
+| `test_archive_roundtrip.py` | 11 | 保存→加载→再保存逐字段 diff 为空；`_image_count`/`_sku_image_count` 对称；连续保存幂等 |
+| `test_sku_matrix_consistency.py` | 14 | 多轴笛卡尔积行数与单元格取值；导出态/内存态/存档态三形态字段映射 |
+| `test_schema_migration.py` | 26 | 旧存档缺键/多键/显式 null/类型漂移下的读取行为 |
+
+- 用例 499 → **550（+51）**；全量 31.3s（≤120s）；`ruff`/`mypy` 绿；`find output images platform_maps -newermt` 无新增文件。
+- 断言灵敏度自检：删一字段 → `[('stage1/brand','','<missing>')]`；类型漂移 → `[('stage1/sku_rows[0]/stock',12,'12')]`。
+- **发现 8 项真实数据缺陷**（已用 `test_已知缺陷_*` 锁定，详见 AGENTS §9.2 同日记录）。其中 3 项由我独立复现确认：
+
+| 缺陷 | 独立复现结果 |
+| --- | --- |
+| `load_product_base` 对 `{"stage1": null}` / `sku_rows: null` 不宽容 | `AttributeError: 'NoneType' object has no attribute 'get'` / `TypeError: 'NoneType' object is not iterable` |
+| `export_product` 不做类型归一化 | 输入 `price=89`(int) → 导出仍为 `int`，与存档 schema 要求字符串冲突 |
+| 重复保存不幂等 | 同一商品跨秒保存 2 次 → 产生 2 份存档（`..._110933.json`、`..._110934.json`） |
+
+- **能力缺口（非缺陷）**：仓库无 `SCHEMA_VERSION` 与迁移机制（AGENTS T2-4 未获批），本层只锁定当前"宽松读取"行为，未伪造迁移函数；T2-4 落地后对应用例应如期失败并改写。
+
+---
+
 ## 2. 目标与验收标准（对齐行业通用口径）
 
 ### 2.1 覆盖率口径定义（必须先定义分母，否则 80% 不可达）
